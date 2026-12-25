@@ -1,0 +1,7 @@
+// error: 'total' is already borrowed
+void main() {
+    i64 total = 0;
+    i64& first = total;
+    i64& second = total;
+    first = second;
+}

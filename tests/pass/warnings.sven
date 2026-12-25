@@ -1,0 +1,16 @@
+import std.io;
+
+struct Empty {
+    i64 value;
+    invariant(value > 0 && value < 0);
+}
+
+predicate never(i64 value) { value > 0 && value < 0 }
+
+void unreachable(i64 value)
+    requires(value > 0 && value < 0)
+{}
+
+void main() {
+    println("ok");
+}

@@ -1,0 +1,109 @@
+struct Node {
+    i64 value;
+    own Node*? next;
+}
+
+struct Buffer {
+    own i64[] data;
+    i64 size;
+    invariant(0 <= size && size <= data.len && data.len <= 1000000);
+}
+
+own Node* prepend(own Node*? head, i64 value) {
+    return new Node{value, head};
+}
+
+i64 length(const Node&? node)
+    ensures(result >= 0 && result <= 1000000)
+    decreases(node)
+{
+    if (node == null) {
+        return 0;
+    }
+    i64 rest = length(node.next);
+    return rest < 1000000 ? rest + 1 : rest;
+}
+
+void print_list(const Node&? node)
+    decreases(node)
+{
+    if (node != null) {
+        print(node.value, " ");
+        print_list(node.next);
+    }
+}
+
+own Node*? reverse(own Node*? head) {
+    own Node*? done = null;
+    own Node*? rest = head;
+    while (rest != null)
+        decreases(rest)
+    {
+        own Node*? next = take(rest.next);
+        rest.next = done;
+        done = rest;
+        rest = next;
+    }
+    return done;
+}
+
+void destroy(own Node*? head) {
+    own Node*? current = head;
+    while (current != null)
+        decreases(current)
+    {
+        own Node*? next = take(current.next);
+        delete current;
+        current = next;
+    }
+}
+
+Buffer create(i64 capacity)
+    requires(0 < capacity && capacity <= 1000000)
+    ensures(result.size == 0 && result.data.len == capacity)
+{
+    return Buffer{new i64[capacity](0), 0};
+}
+
+bool append(Buffer& buffer, i64 value)
+    ensures(buffer.data.len == old(buffer.data.len))
+{
+    if (buffer.size == buffer.data.len) {
+        return false;
+    }
+    buffer.data[buffer.size] = value;
+    buffer.size++;
+    return true;
+}
+
+void main() {
+    own Node*? list = null;
+    for (i64 i in 1..6) {
+        list = prepend(list, i);
+    }
+    print_list(list);
+    println("| length ", length(list));
+    list = reverse(list);
+    print_list(list);
+    println();
+    destroy(list);
+
+    Buffer buffer = create(4);
+    i64 next = 100;
+    while (append(buffer, next) && next < 1000)
+        invariant(buffer.data.len == 4 && next <= 1100)
+        decreases(1100 - next)
+    {
+        next += 100;
+    }
+    if (buffer.size > 0) {
+        println("stored ", buffer.size, " values, last = ", buffer.data[buffer.size - 1]);
+    }
+    delete buffer.data;
+
+    own i64* boxed = new i64(41);
+    *boxed += 0;
+    assert(*boxed == 41);
+    println(*boxed + 1);
+    delete boxed;
+}

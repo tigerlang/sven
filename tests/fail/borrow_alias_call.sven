@@ -1,0 +1,7 @@
+// error: aliasing
+void both(i64& lhs, i64& rhs) {}
+void main() {
+    i64[2] data = [0; 2];
+    i64& slot = data[0];
+    both(slot, slot);
+}

@@ -1,0 +1,8 @@
+// error: possible null pointer dereference
+struct Node { i64 value; own Node*? next; }
+i64 second(const Node& node) { return node.next.value; }
+void main() {
+    own Node* head = new Node{1, null};
+    println(second(head));
+    delete head;
+}

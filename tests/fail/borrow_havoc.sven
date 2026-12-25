@@ -1,0 +1,7 @@
+// error: assertion may fail
+void touch(i32& value) { value = 7; }
+void main() {
+    i32 value = 1;
+    touch(value);
+    assert(value == 1);
+}

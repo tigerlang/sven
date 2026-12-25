@@ -1,0 +1,40 @@
+namespace std::io {
+    extern i32 getchar();
+    extern i32 putchar(i32 code);
+
+    void print_char(u8 code) {
+        putchar(code as i32);
+    }
+
+    // Reads a signed decimal integer. Returns false on end of input or overflow.
+    bool read_i64(i64& out) diverges {
+        const i64 lowest = -9223372036854775808;
+        i32 code = getchar();
+        while (code == ' ' as i32 || code == '\n' as i32 || code == '\t' as i32 || code == '\r' as i32) {
+            code = getchar();
+        }
+        bool negative = code == '-' as i32;
+        if (negative) {
+            code = getchar();
+        }
+        if (code < '0' as i32 || code > '9' as i32) {
+            return false;
+        }
+        i64 value = 0;
+        while (code >= '0' as i32 && code <= '9' as i32)
+            invariant(value <= 0)
+        {
+            i64 digit = (code - '0' as i32) as i64;
+            if (value < (lowest + digit) / 10) {
+                return false;
+            }
+            value = value * 10 - digit;
+            code = getchar();
+        }
+        if (!negative && value == lowest) {
+            return false;
+        }
+        out = negative ? value : -value;
+        return true;
+    }
+}

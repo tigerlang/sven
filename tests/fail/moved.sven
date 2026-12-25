@@ -1,0 +1,7 @@
+// error: use of 'first' after it was moved
+void main() {
+    own i64* first = new i64(1);
+    own i64* second = first;
+    println(*first);
+    delete second;
+}

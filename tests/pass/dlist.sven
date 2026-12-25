@@ -1,0 +1,93 @@
+import std.io;
+
+struct Node {
+    i64 value;
+    Node* prev;
+    Node* next;
+}
+
+predicate dll(Node* node, Node* prev, i64 length) {
+    node == null
+        ? length == 0
+        : length > 0 && acc(node) && node.prev == prev && dll(node.next, node, length - 1)
+}
+
+Node* push_front(Node* head, i64 value, i64 length)
+    requires(0 <= length && length < 1000)
+    requires(dll(head, null, length))
+    ensures(result != null && dll(result, null, length + 1))
+{
+    unfold dll(head, null, length);
+    Node* node = new Node{value, null, head};
+    if (head != null) {
+        head.prev = node;
+    }
+    fold dll(head, node, length);
+    fold dll(node, null, length + 1);
+    return node;
+}
+
+Node* pop_front(Node* head, i64 length)
+    requires(head != null && dll(head, null, length))
+    ensures(length > 0 && dll(result, null, length - 1))
+{
+    unfold dll(head, null, length);
+    Node* rest = head.next;
+    delete head;
+    unfold dll(rest, head, length - 1);
+    if (rest != null) {
+        rest.prev = null;
+    }
+    fold dll(rest, null, length - 1);
+    return rest;
+}
+
+void print_list(Node* node, Node* prev, i64 length)
+    requires(dll(node, prev, length))
+    ensures(dll(node, prev, length))
+    decreases(length)
+{
+    unfold dll(node, prev, length);
+    if (node != null) {
+        print(node.value, " ");
+        print_list(node.next, node, length - 1);
+    }
+    fold dll(node, prev, length);
+}
+
+void destroy(Node* node, Node* prev, i64 length)
+    requires(dll(node, prev, length))
+    decreases(length)
+{
+    unfold dll(node, prev, length);
+    if (node != null) {
+        Node* next = node.next;
+        delete node;
+        destroy(next, node, length - 1);
+    }
+}
+
+void main() {
+    Node* head = null;
+    fold dll(head, null, 0);
+    for (i64 i in 0..5)
+        invariant(dll(head, null, i))
+        invariant(i > 0 ==> head != null)
+    {
+        head = push_front(head, i * 10, i);
+    }
+    print_list(head, null, 5);
+    println();
+    head = pop_front(head, 5);
+    print_list(head, null, 4);
+    println();
+    destroy(head, null, 4);
+
+    Node* first = new Node{1, null, null};
+    Node* second = new Node{2, first, null};
+    first.next = second;
+    assert(first.next.prev == first);
+    println(first.next.value, " ", second.prev.value);
+    delete first;
+    delete second;
+}

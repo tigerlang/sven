@@ -1,0 +1,12 @@
+// error: loop variant may not decrease
+struct Node { own Node*? next; }
+void main() {
+    own Node*? head = new Node{null};
+    while (head != null)
+        decreases(head)
+    {
+        own Node*? rest = take(head.next);
+        delete head;
+        head = new Node{rest};
+    }
+}

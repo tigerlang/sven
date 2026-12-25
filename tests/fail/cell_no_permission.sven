@@ -1,0 +1,4 @@
+// error: no permission to access 'node'
+struct Node { i64 value; Node* next; }
+i64 peek(Node* node) { return node.value; }
+void main() {}

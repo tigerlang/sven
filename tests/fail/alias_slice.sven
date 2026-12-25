@@ -1,0 +1,8 @@
+// error: aliasing
+void copy(i64[] to, const i64[] from) requires(to.len == from.len) {
+    for (i64 i in 0..to.len) { to[i] = from[i]; }
+}
+void main() {
+    i64[8] values = [0; 8];
+    copy(values[0..4], values[3..7]);
+}

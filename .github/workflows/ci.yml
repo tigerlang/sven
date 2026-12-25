@@ -1,0 +1,38 @@
+name: ci
+on:
+  push:
+    tags: ['**']
+
+jobs:
+  unix:
+    if: github.event.created
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y llvm-18-dev zlib1g-dev
+      - if: runner.os == 'macOS'
+        run: brew install llvm@18
+      - run: make cvc5 && make -j4 && make test
+
+  windows:
+    if: github.event.created
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@v5
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            make unzip curl git openssh diffutils
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-zlib
+      - run: make cvc5 && make -j4 && make test

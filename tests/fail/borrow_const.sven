@@ -1,0 +1,6 @@
+// error: cannot borrow a const value as mutable
+void main() {
+    const i64 limit = 3;
+    i64& alias = limit;
+    alias = 4;
+}

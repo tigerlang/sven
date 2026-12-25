@@ -1,0 +1,110 @@
+import std.io;
+
+struct Tree {
+    i64 key;
+    own Tree*? left;
+    own Tree*? right;
+}
+
+void show(const Tree&? tree)
+    decreases(tree)
+{
+    if (tree != null) {
+        show(tree.left);
+        print(tree.key, " ");
+        show(tree.right);
+    }
+}
+
+void fill(i64[] values, i64 value)
+    ensures(forall(i in 0..values.len: values[i] == value))
+{
+    for (i64 i in 0..values.len)
+        invariant(forall(j in 0..i: values[j] == value))
+    {
+        values[i] = value;
+    }
+}
+
+i64 maximum(const i64[] values)
+    requires(values.len > 0)
+    ensures(forall(i in 0..values.len: values[i] <= result))
+    ensures(exists(i in 0..values.len: values[i] == result))
+{
+    i64 best = values[0];
+    for (i64 i in 1..values.len)
+        invariant(forall(j in 0..i: values[j] <= best))
+        invariant(exists(j in 0..i: values[j] == best))
+    {
+        if (values[i] > best) {
+            best = values[i];
+        }
+    }
+    return best;
+}
+
+i64 search(const i64[] sorted, i64 wanted)
+    requires(forall(i in 0..sorted.len: forall(j in i..sorted.len: sorted[i] <= sorted[j])))
+    ensures(result >= 0 ==> result < sorted.len && sorted[result] == wanted)
+    ensures(result < 0 ==> forall(i in 0..sorted.len: sorted[i] != wanted))
+{
+    i64 low = 0;
+    i64 high = sorted.len;
+    while (low < high)
+        invariant(0 <= low && low <= high && high <= sorted.len)
+        invariant(forall(i in 0..low: sorted[i] < wanted))
+        invariant(forall(i in high..sorted.len: sorted[i] > wanted))
+        decreases(high - low)
+    {
+        i64 middle = low + (high - low) / 2;
+        if (sorted[middle] == wanted) {
+            return middle;
+        }
+        if (sorted[middle] < wanted) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    return -1;
+}
+
+struct Account {
+    i64 balance;
+    invariant(balance >= 0);
+}
+
+void server() diverges {
+    while (true) {
+        println("serving");
+    }
+}
+
+void main() {
+    own Tree* root = new Tree{2, new Tree{1, null, null}, new Tree{3, null, null}};
+    show(root);
+    println();
+    delete root.left;
+    delete root.right;
+    delete root;
+
+    i64[5] data = [0; 5];
+    fill(data, 7);
+    assert(data[3] == 7);
+    data[2] = 9;
+    println("max = ", maximum(data));
+
+    i64[4] sorted = [1, 3, 5, 7];
+    println("index = ", search(sorted, 5));
+
+    Account account = Account{10};
+    i64& balance = account.balance;
+    balance += 5;
+    assert(account.balance == 15);
+    const i64& view = data[2];
+    i64[3] copy = [1, 2, 3];
+    i64& slot = copy[view % 3];
+    slot = 40;
+    assert(copy[0] == 40);
+    println(balance, " ", view, " ", copy[0]);
+}

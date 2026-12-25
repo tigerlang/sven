@@ -1,0 +1,8 @@
+// error: deleted without permission
+struct Node { i64 value; Node* next; }
+void main() {
+    Node* node = new Node{1, null};
+    Node* alias = node;
+    delete node;
+    delete alias;
+}

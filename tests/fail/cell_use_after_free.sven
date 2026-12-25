@@ -1,0 +1,7 @@
+// error: no permission to access 'node'
+struct Node { i64 value; Node* next; }
+void main() {
+    Node* node = new Node{1, null};
+    delete node;
+    println(node.value);
+}

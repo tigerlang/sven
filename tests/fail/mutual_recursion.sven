@@ -1,0 +1,4 @@
+// error: does not get smaller
+void ping(i64 value) requires(value >= 0) decreases(value) { pong(value); }
+void pong(i64 value) requires(value >= 0) decreases(value) { ping(value); }
+void main() {}

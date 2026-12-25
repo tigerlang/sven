@@ -1,0 +1,46 @@
+namespace std::math {
+    i64 min(i64 lhs, i64 rhs)
+        ensures(result <= lhs && result <= rhs)
+        ensures(result == lhs || result == rhs)
+    {
+        return lhs < rhs ? lhs : rhs;
+    }
+
+    i64 max(i64 lhs, i64 rhs)
+        ensures(result >= lhs && result >= rhs)
+        ensures(result == lhs || result == rhs)
+    {
+        return lhs > rhs ? lhs : rhs;
+    }
+
+    i64 abs(i64 value)
+        requires(value > -9223372036854775808)
+        ensures(result >= 0 && (result == value || result == -value))
+    {
+        return value < 0 ? -value : value;
+    }
+
+    i64 clamp(i64 value, i64 low, i64 high)
+        requires(low <= high)
+        ensures(low <= result && result <= high)
+    {
+        return max(low, min(value, high));
+    }
+
+    i64 gcd(i64 lhs, i64 rhs)
+        requires(lhs >= 0 && rhs >= 0)
+        ensures(result >= 0)
+    {
+        i64 first = lhs;
+        i64 second = rhs;
+        while (second != 0)
+            invariant(first >= 0 && second >= 0)
+            decreases(second)
+        {
+            i64 remainder = first % second;
+            first = second;
+            second = remainder;
+        }
+        return first;
+    }
+}

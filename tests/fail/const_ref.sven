@@ -1,0 +1,4 @@
+// error: not mutable
+struct Point { i32 x; }
+void bump(const Point& point) { point.x = 1; }
+void main() { Point point = Point{0}; bump(point); }

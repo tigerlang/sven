@@ -1,0 +1,8 @@
+// error: modifies memory that argument 1 has already borrowed
+struct Cell { i64 value; }
+i64 consume(own Cell* cell) { i64 value = cell.value; delete cell; return value; }
+void store(i64& slot, i64 value) { slot = value; }
+void main() {
+    own Cell* cell = new Cell{1};
+    store(cell.value, consume(cell));
+}

@@ -1,0 +1,9 @@
+// error: assertion may fail
+void main() {
+    i64 total = 0;
+    i64& alias = total;
+    for (i64 i in 0..3) {
+        alias = 1;
+    }
+    assert(total == 0);
+}

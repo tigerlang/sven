@@ -1,0 +1,6 @@
+// error: still owned on some paths
+void release(bool flag) {
+    own i64* value = new i64(1);
+    if (flag) { delete value; }
+}
+void main() { release(true); }

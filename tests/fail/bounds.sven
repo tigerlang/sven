@@ -1,0 +1,5 @@
+// error: index may be out of bounds
+void main() {
+    i32[4] values = [0; 4];
+    for (i64 i in 0..5) { values[i] = 1; }
+}

@@ -1,0 +1,211 @@
+namespace std::slice {
+    void fill(i64[] values, i64 value)
+        ensures(forall(i in 0..values.len: values[i] == value))
+    {
+        for (i64 i in 0..values.len)
+            invariant(forall(k in 0..i: values[k] == value))
+        {
+            values[i] = value;
+        }
+    }
+
+    void copy(const i64[] source, i64[] target)
+        requires(source.len == target.len)
+        ensures(forall(i in 0..target.len: target[i] == source[i]))
+    {
+        for (i64 i in 0..source.len)
+            invariant(forall(k in 0..i: target[k] == source[k]))
+        {
+            target[i] = source[i];
+        }
+    }
+
+    void reverse_copy(const i64[] source, i64[] target)
+        requires(source.len == target.len)
+        ensures(forall(i in 0..target.len: target[i] == source[source.len - 1 - i]))
+    {
+        for (i64 i in 0..source.len)
+            invariant(forall(k in 0..i: target[k] == source[source.len - 1 - k]))
+        {
+            target[i] = source[source.len - 1 - i];
+        }
+    }
+
+    bool equals(const i64[] lhs, const i64[] rhs)
+        ensures(result ==> lhs.len == rhs.len && forall(i in 0..lhs.len: lhs[i] == rhs[i]))
+        ensures(!result ==> lhs.len != rhs.len || exists(i in 0..lhs.len: lhs[i] != rhs[i]))
+    {
+        if (lhs.len != rhs.len) {
+            return false;
+        }
+        for (i64 i in 0..lhs.len)
+            invariant(forall(k in 0..i: lhs[k] == rhs[k]))
+        {
+            if (lhs[i] != rhs[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    i64 index_of(const i64[] values, i64 wanted)
+        ensures(-1 <= result && result < values.len)
+        ensures(result >= 0 ==> values[result] == wanted && forall(i in 0..result: values[i] != wanted))
+        ensures(result < 0 ==> forall(i in 0..values.len: values[i] != wanted))
+    {
+        for (i64 i in 0..values.len)
+            invariant(forall(k in 0..i: values[k] != wanted))
+        {
+            if (values[i] == wanted) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    i64 min_index(const i64[] values)
+        requires(values.len > 0)
+        ensures(0 <= result && result < values.len)
+        ensures(forall(i in 0..values.len: values[result] <= values[i]))
+    {
+        i64 best = 0;
+        for (i64 i in 1..values.len)
+            invariant(0 <= best && best < i)
+            invariant(forall(k in 0..i: values[best] <= values[k]))
+        {
+            if (values[i] < values[best]) {
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    i64 max_index(const i64[] values)
+        requires(values.len > 0)
+        ensures(0 <= result && result < values.len)
+        ensures(forall(i in 0..values.len: values[result] >= values[i]))
+    {
+        i64 best = 0;
+        for (i64 i in 1..values.len)
+            invariant(0 <= best && best < i)
+            invariant(forall(k in 0..i: values[best] >= values[k]))
+        {
+            if (values[i] > values[best]) {
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    i64 sum(const i64[] values)
+        requires(values.len <= 1000000)
+        requires(forall(i in 0..values.len: -1000000000000 <= values[i] && values[i] <= 1000000000000))
+        ensures(-1000000000000 * values.len <= result && result <= 1000000000000 * values.len)
+    {
+        i64 total = 0;
+        for (i64 i in 0..values.len)
+            invariant(-1000000000000 * i <= total && total <= 1000000000000 * i)
+        {
+            total += values[i];
+        }
+        return total;
+    }
+
+    bool is_sorted(const i64[] values)
+        ensures(result ==> forall(i in 0..values.len: forall(j in i..values.len: values[i] <= values[j])))
+        ensures(!result ==> exists(i in 1..values.len: values[i - 1] > values[i]))
+    {
+        for (i64 i in 1..values.len)
+            invariant(forall(p in 0..i: forall(q in p..i: values[p] <= values[q])))
+        {
+            if (values[i - 1] > values[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void gap_pass(i64[] values, i64 gap)
+        requires(0 < gap && gap < values.len)
+    {
+        for (i64 i in gap..values.len) {
+            i64 j = i;
+            while (j >= gap && values[j - gap] > values[j])
+                invariant(0 <= j && j <= i)
+                decreases(j)
+            {
+                i64 held = values[j];
+                values[j] = values[j - gap];
+                values[j - gap] = held;
+                j -= gap;
+            }
+        }
+    }
+
+    // Shell sort; the last pass is an insertion sort that establishes the order.
+    void sort(i64[] values)
+        ensures(forall(i in 0..values.len: forall(j in i..values.len: values[i] <= values[j])))
+    {
+        i64 gap = values.len / 2;
+        while (gap > 1)
+            invariant(0 <= gap && gap <= values.len / 2)
+            decreases(gap)
+        {
+            gap_pass(values, gap);
+            gap /= 2;
+        }
+        for (i64 i in 1..values.len)
+            invariant(forall(p in 0..i: forall(q in p..i: values[p] <= values[q])))
+        {
+            i64 j = i;
+            while (j > 0 && values[j - 1] > values[j])
+                invariant(0 <= j && j <= i)
+                invariant(forall(p in 0..i + 1: forall(q in p..i + 1: q != j ==> values[p] <= values[q])))
+                decreases(j)
+            {
+                i64 held = values[j];
+                values[j] = values[j - 1];
+                values[j - 1] = held;
+                j--;
+            }
+        }
+    }
+
+    // First position whose element is not below 'wanted'.
+    i64 lower_bound(const i64[] sorted, i64 wanted)
+        requires(forall(i in 0..sorted.len: forall(j in i..sorted.len: sorted[i] <= sorted[j])))
+        ensures(0 <= result && result <= sorted.len)
+        ensures(forall(i in 0..result: sorted[i] < wanted))
+        ensures(forall(i in result..sorted.len: sorted[i] >= wanted))
+    {
+        i64 low = 0;
+        i64 high = sorted.len;
+        while (low < high)
+            invariant(0 <= low && low <= high && high <= sorted.len)
+            invariant(forall(i in 0..low: sorted[i] < wanted))
+            invariant(forall(i in high..sorted.len: sorted[i] >= wanted))
+            decreases(high - low)
+        {
+            i64 middle = low + (high - low) / 2;
+            if (sorted[middle] < wanted) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        return low;
+    }
+
+    i64 binary_search(const i64[] sorted, i64 wanted)
+        requires(forall(i in 0..sorted.len: forall(j in i..sorted.len: sorted[i] <= sorted[j])))
+        ensures(-1 <= result && result < sorted.len)
+        ensures(result >= 0 ==> sorted[result] == wanted)
+        ensures(result < 0 ==> forall(i in 0..sorted.len: sorted[i] != wanted))
+    {
+        i64 position = lower_bound(sorted, wanted);
+        if (position < sorted.len && sorted[position] == wanted) {
+            return position;
+        }
+        return -1;
+    }
+}

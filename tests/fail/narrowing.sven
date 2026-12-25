@@ -1,0 +1,3 @@
+// error: value may not fit in u8
+u8 low(i32 value) { return value as u8; }
+void main() { println(low(1)); }

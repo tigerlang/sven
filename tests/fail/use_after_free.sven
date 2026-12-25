@@ -1,0 +1,6 @@
+// error: use of 'value' after it was deleted
+void main() {
+    own i64* value = new i64(1);
+    delete value;
+    println(*value);
+}

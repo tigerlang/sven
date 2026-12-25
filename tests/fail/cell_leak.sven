@@ -1,0 +1,5 @@
+// error: memory leak: a 'Node' cell is still held
+struct Node { i64 value; Node* next; }
+void main() {
+    Node* node = new Node{1, null};
+}

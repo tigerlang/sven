@@ -1,0 +1,11 @@
+// error: invariant 1 of struct 'Range' may not hold
+struct Range { i32 low; i32 high; invariant(low <= high); }
+void main() {
+    Range range = Range{1, 2};
+    range.low = 5;
+    Range copy = Range{0, 0};
+    copy = range;
+    println(copy.low);
+    Range broken = Range{9, 1};
+    println(broken.low);
+}

@@ -1,0 +1,97 @@
+import std.math;
+
+struct Vec2 { i32 x; i32 y; }
+struct Body { Vec2 position; Vec2[2] history; }
+enum Command { Move(Vec2 delta), Reset, Repeat(i32 times) }
+struct Counter {
+    i64 total;
+    invariant(total >= 0);
+    static Counter create() ensures(result.total == 0) { return Counter{0}; }
+    void add(i64 amount) requires(amount >= 0 && total <= 1000 && amount <= 1000)
+        ensures(total == old(total) + amount) { total += amount; }
+}
+
+void apply(Body& body, Command command) {
+    match (command) {
+        Command::Move(delta) => {
+            body.history[1] = body.history[0];
+            body.history[0] = body.position;
+            body.position.x = body.position.x +% delta.x;
+            body.position.y = body.position.y +% delta.y;
+        }
+        Command::Reset => body.position = Vec2{0, 0};
+        Command::Repeat(times) => println("repeat ", times);
+    }
+}
+
+Vec2 origin() { return Vec2{0, 0}; }
+
+void fill(i64[] values, i64 value) requires(values.len <= 100)
+    ensures(values.len > 0 ==> values[0] == value)
+{
+    for (i64 i in 0..values.len)
+        invariant(i > 0 ==> values[0] == value)
+    {
+        values[i] = value;
+    }
+}
+
+void split(i64[] values) requires(values.len == 6)
+    ensures(values[0] == 1 && values[3] == 2)
+{
+    fill(values[0..3], 1);
+    fill(values[3..], 2);
+}
+
+own i32* make(bool flag) {
+    own i32*? result = null;
+    if (flag) { result = new i32(1); } else { result = new i32(2); }
+    return result;
+}
+
+void main() {
+    Body body = Body{origin(), [origin(); 2]};
+    apply(body, Command::Move(Vec2{3, 4}));
+    apply(body, Command::Move(Vec2{1, 1}));
+    println(body.position.x, ",", body.position.y, " previous ", body.history[0].x);
+    apply(body, Command::Repeat(2));
+    apply(body, Command::Reset);
+    println(body.position.x);
+
+    Counter counter = Counter::create();
+    counter.add(5);
+    counter.add(7);
+    assert(counter.total == 12);
+    println(counter.total);
+
+    i64[6] values = [0; 6];
+    split(values);
+    assert(values[0] == 1);
+    for (i64 i in 0..values.len) {
+        if (values[i] == 2) { break; }
+        print(values[i]);
+    }
+    println();
+
+    i32 odd = 0;
+    for (i32 i in 0..10) invariant(0 <= odd && odd <= i) {
+        if (i % 2 == 0) { continue; }
+        odd++;
+    }
+    println(odd);
+
+    own i32* made = make(false);
+    println(*made);
+    delete made;
+
+    i64 n = 17;
+    own i32[] sieve = new i32[100](0);
+    for (i64 i in 2..n) invariant(sieve.len == 100) { sieve[i % 100] = 1; }
+    println(sieve[5], " ", sieve.len);
+    delete sieve;
+
+    u64 big = 18446744073709551615;
+    i64 low = -9223372036854775808;
+    println(big, " ", low, " ", std::math::abs(-5), " ", -7 / 2, " ", -7 % 2);
+    println((1 << 10) | 3, " ", 1023 & 7, " ", 2.5 as i32, " ", -1 >> 1);
+}

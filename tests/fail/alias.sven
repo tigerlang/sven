@@ -1,0 +1,7 @@
+// error: aliasing
+void swap(i64& lhs, i64& rhs) { i64 held = lhs; lhs = rhs; rhs = held; }
+void main() {
+    i64[4] values = [1, 2, 3, 4];
+    i64 index = 2;
+    swap(values[index], values[2]);
+}

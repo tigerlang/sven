@@ -1,0 +1,5 @@
+// error: assertion may fail
+void main() {
+    i64[3] data = [1, 2, 3];
+    assert(exists(i in 0..3: data[i] == 4));
+}

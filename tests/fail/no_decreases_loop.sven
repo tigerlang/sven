@@ -1,0 +1,5 @@
+// error: loop needs 'decreases'
+void main() {
+    i64 i = 0;
+    while (i < 3) { i++; }
+}

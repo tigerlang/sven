@@ -1,0 +1,6 @@
+// error: double free of 'value'
+void main() {
+    own i64* value = new i64(1);
+    delete value;
+    delete value;
+}

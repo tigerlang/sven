@@ -1,0 +1,5 @@
+// error: released inside the loop
+void main() {
+    own i64* value = new i64(1);
+    for (i32 i in 0..3) { delete value; }
+}

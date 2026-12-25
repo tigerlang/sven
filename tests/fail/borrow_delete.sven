@@ -1,0 +1,8 @@
+// error: 'head' cannot be changed while it is borrowed
+struct Node { i64 value; }
+void main() {
+    own Node* head = new Node{1};
+    i64& value = head.value;
+    delete head;
+    value = 2;
+}

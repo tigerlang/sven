@@ -1,0 +1,6 @@
+// error: overwritten while it owns memory
+void main() {
+    own i64* value = new i64(1);
+    value = new i64(2);
+    delete value;
+}

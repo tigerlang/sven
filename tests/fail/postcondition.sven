@@ -1,0 +1,3 @@
+// error: postcondition of 'bigger' may not hold
+i64 bigger(i64 lhs, i64 rhs) ensures(result >= lhs && result >= rhs) { return lhs > rhs ? rhs : lhs; }
+void main() { println(bigger(1, 2)); }

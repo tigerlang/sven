@@ -1,0 +1,26 @@
+namespace std::text {
+    bool equals(str lhs, str rhs)
+        ensures(result ==> lhs.len == rhs.len)
+    {
+        if (lhs.len != rhs.len) {
+            return false;
+        }
+        for (i64 i in 0..lhs.len) {
+            if (lhs[i] != rhs[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    i64 find(str text, u8 wanted)
+        ensures(result >= -1 && result < text.len)
+    {
+        for (i64 i in 0..text.len) {
+            if (text[i] == wanted) {
+                return i;
+            }
+        }
+        return -1;
+    }
+}

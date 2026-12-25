@@ -1,0 +1,8 @@
+// error: assertion may fail
+struct Cell { i32 value; }
+void main() {
+    own Cell* cell = new Cell{0};
+    for (i32 i in 0..3) { cell.value = i; }
+    assert(cell.value == 0);
+    delete cell;
+}

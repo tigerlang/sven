@@ -1,0 +1,11 @@
+// error: was moved out and not restored
+struct Holder { own i64* item; }
+void steal(Holder& holder) {
+    own i64* item = holder.item;
+    delete item;
+}
+void main() {
+    Holder holder = Holder{new i64(1)};
+    steal(holder);
+    delete holder.item;
+}

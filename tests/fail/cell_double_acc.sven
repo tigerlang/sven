@@ -1,0 +1,8 @@
+// error: missing 'acc' permission
+struct Node { i64 value; Node* next; }
+void both(Node* lhs, Node* rhs) requires(acc(lhs) && acc(rhs)) ensures(acc(lhs) && acc(rhs)) {}
+void main() {
+    Node* node = new Node{1, null};
+    both(node, node);
+    delete node;
+}

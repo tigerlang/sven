@@ -1,0 +1,168 @@
+import std.math;
+import std.text;
+
+const i32 CAPACITY = 8;
+
+type Percent = i32 where self >= 0 && self <= 100;
+type Positive = i64 where self > 0;
+
+enum Color { Red, Green = 5, Blue }
+
+enum Shape {
+    Circle(i64 radius),
+    Rect(i64 width, i64 height),
+    Empty,
+}
+
+struct Stack {
+    i64[CAPACITY] items;
+    i32 count where self >= 0 && self <= CAPACITY;
+
+    bool push(i64 value)
+        ensures(result ==> count == old(count) + 1)
+    {
+        if (count == CAPACITY) {
+            return false;
+        }
+        items[count] = value;
+        count++;
+        return true;
+    }
+
+    i64 pop()
+        requires(count > 0)
+        ensures(count == old(count) - 1)
+    {
+        count--;
+        return items[count];
+    }
+
+    bool empty() const
+        ensures(result == (count == 0))
+    {
+        return count == 0;
+    }
+}
+
+struct Range {
+    i32 low;
+    i32 high;
+    invariant(low <= high);
+}
+
+i64 area(Shape shape) {
+    match (shape) {
+        Shape::Circle(radius) => {
+            i64 r = std::math::clamp(radius, 0, 1000);
+            return 3 * r * r;
+        }
+        Shape::Rect(width, height) => {
+            i64 w = std::math::clamp(width, 0, 1000);
+            i64 h = std::math::clamp(height, 0, 1000);
+            return w * h;
+        }
+        Shape::Empty => return 0;
+    }
+}
+
+void squares(i64[] out)
+    requires(out.len <= 1000)
+{
+    for (i64 i in 0..out.len) {
+        out[i] = i * i;
+    }
+}
+
+i64 largest(const i64[] values)
+    requires(values.len > 0)
+{
+    i64 best = values[0];
+    for (i64 i in 1..values.len) {
+        best = std::math::max(best, values[i]);
+    }
+    return best;
+}
+
+void swap(i64& lhs, i64& rhs)
+    ensures(lhs == old(rhs) && rhs == old(lhs))
+{
+    i64 held = lhs;
+    lhs = rhs;
+    rhs = held;
+}
+
+i64 binary_search(const i64[] sorted, i64 wanted)
+    ensures(result >= -1 && result < sorted.len)
+    ensures(result >= 0 ==> sorted[result] == wanted)
+{
+    i64 low = 0;
+    i64 high = sorted.len;
+    while (low < high)
+        invariant(0 <= low && low <= high && high <= sorted.len)
+        decreases(high - low)
+    {
+        i64 middle = low + (high - low) / 2;
+        if (sorted[middle] == wanted) {
+            return middle;
+        }
+        if (sorted[middle] < wanted) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    return -1;
+}
+
+Percent average(Percent lhs, Percent rhs) {
+    return (lhs + rhs) / 2;
+}
+
+void main() {
+    Stack stack = Stack{.items = [0; CAPACITY], .count = 0};
+    for (i32 i in 0..5) {
+        stack.push(i as i64 * 10);
+    }
+    while (!stack.empty())
+        decreases(stack.count)
+    {
+        print(stack.pop(), " ");
+    }
+    println();
+
+    Shape[3] shapes = [Shape::Circle(2), Shape::Rect(3, 4), Shape::Empty];
+    i64 total = 0;
+    for (i64 i in 0..3)
+        invariant(0 <= total && total <= i * 3000000)
+    {
+        total += std::math::clamp(area(shapes[i]), 0, 3000000);
+    }
+    println("area = ", total);
+
+    i64[10] table = [0; 10];
+    squares(table);
+    println("largest = ", largest(table), ", tail = ", largest(table[5..]));
+    swap(table[0], table[9]);
+    println("swapped = ", table[0], " ", table[9]);
+
+    i64[6] sorted = [2, 3, 5, 7, 11, 13];
+    println("index of 7 = ", binary_search(sorted, 7), ", of 4 = ", binary_search(sorted, 4));
+
+    Color color = Color::Blue;
+    match (color) {
+        Color::Red => println("red");
+        Color::Green => println("green");
+        Color::Blue => println("blue ", color as i32);
+    }
+
+    Range range = Range{-3, 9};
+    println("width = ", range.high as i64 - range.low as i64);
+    println("average = ", average(40, 90));
+    println(std::math::gcd(1071, 462), " ", std::text::equals("sven", "sven"), " ", color is Color::Red);
+    u32 hash = 2166136261;
+    str name = "sven";
+    for (i64 i in 0..name.len) {
+        hash = (hash ^ name[i] as u32) *% 16777619;
+    }
+    println("hash = ", hash, ", half = ", 1.0 / 2.0);
+}

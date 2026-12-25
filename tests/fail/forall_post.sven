@@ -1,0 +1,11 @@
+// error: postcondition of 'fill' may not hold
+void fill(i64[] values)
+    ensures(forall(i in 0..values.len: values[i] == 0))
+{
+    for (i64 i in 1..values.len)
+        invariant(forall(j in 1..i: values[j] == 0))
+    {
+        values[i] = 0;
+    }
+}
+void main() {}

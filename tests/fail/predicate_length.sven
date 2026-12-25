@@ -1,0 +1,11 @@
+// error: cannot fold 'list'
+struct Node { i64 value; Node* next; }
+predicate list(Node* node, i64 length) {
+    node == null ? length == 0 : length > 0 && acc(node) && list(node.next, length - 1)
+}
+void push(i64 value) {
+    fold list(null, 0);
+    Node* node = new Node{value, null};
+    fold list(node, 2);
+}
+void main() {}

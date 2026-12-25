@@ -1,0 +1,6 @@
+// error: is deleted while it still owns memory
+struct Node { own Node*? next; }
+void main() {
+    own Node* head = new Node{new Node{null}};
+    delete head;
+}

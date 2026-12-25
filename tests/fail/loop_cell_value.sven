@@ -1,0 +1,12 @@
+// error: assertion may fail
+struct Node { i64 value; Node* next; }
+void main() {
+    Node* node = new Node{0, null};
+    for (i64 i in 0..3)
+        invariant(acc(node))
+    {
+        node.value = 1;
+    }
+    assert(node.value == 0);
+    delete node;
+}

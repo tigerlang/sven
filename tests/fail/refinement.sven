@@ -1,0 +1,4 @@
+// error: violate the refinement of 'Percent'
+type Percent = i32 where self >= 0 && self <= 100;
+Percent boost(Percent value) { return value + 1; }
+void main() { println(boost(100)); }

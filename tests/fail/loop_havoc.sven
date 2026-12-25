@@ -1,0 +1,6 @@
+// error: assertion may fail
+void main() {
+    i32 count = 0;
+    while (count < 10) invariant(count >= 0 && count <= 10) decreases(10 - count) { count++; }
+    assert(count == 9);
+}

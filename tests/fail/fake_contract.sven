@@ -1,0 +1,7 @@
+// error: contract of extern 'trust_me' is contradictory
+extern void trust_me() ensures(false);
+void main() {
+    trust_me();
+    i32[1] values = [0];
+    values[5] = 1;
+}

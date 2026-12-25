@@ -1,0 +1,11 @@
+// error: no permission to access 'node'
+struct Node { i64 value; Node* next; }
+predicate list(Node* node, i64 length) {
+    node == null ? length == 0 : length > 0 && acc(node) && list(node.next, length - 1)
+}
+void main() {
+    Node* node = new Node{1, null};
+    fold list(null, 0);
+    fold list(node, 1);
+    println(node.value);
+}

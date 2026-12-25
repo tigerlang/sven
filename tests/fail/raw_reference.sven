@@ -1,0 +1,8 @@
+// error: cannot take a reference into a '*' cell
+struct Node { i64 value; }
+void touch(i64& value) {}
+void main() {
+    Node* node = new Node{1};
+    touch(node.value);
+    delete node;
+}

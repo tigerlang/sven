@@ -1,0 +1,8 @@
+// error: assertion may fail
+void zero(i32[] values) { for (i64 i in 0..values.len) { values[i] = 0; } }
+void main() {
+    i32[4] values = [7; 4];
+    zero(values[0..2]);
+    assert(values[3] == 7);
+    assert(values[1] == 7);
+}

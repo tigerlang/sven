@@ -1,0 +1,9 @@
+// error: aliasing
+struct Account {
+    i64 balance;
+    void absorb(Account& other) { balance = other.balance; other.balance = 0; }
+}
+void main() {
+    Account account = Account{10};
+    account.absorb(account);
+}

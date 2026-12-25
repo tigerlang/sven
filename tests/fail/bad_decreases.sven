@@ -1,0 +1,3 @@
+// error: does not get smaller
+i64 spin(i64 value) ensures(false) decreases(value) { return spin(value); }
+void main() {}

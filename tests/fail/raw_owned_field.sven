@@ -1,0 +1,4 @@
+// error: cannot point to a struct with 'own' fields
+struct Node { own Node*? child; }
+void visit(Node* node) {}
+void main() {}
