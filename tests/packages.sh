@@ -3,7 +3,13 @@ set -e
 sven=${SVEN:-$(cd "$(dirname "$0")/.." && pwd)/sven}
 root=${1:-$(mktemp -d)}/packages
 mkdir -p "$root/mirror"
-export SVEN_GITHUB_MIRROR="file://$root/mirror"
+if command -v cygpath >/dev/null; then
+    export SVEN_GITHUB_MIRROR="file:///$(cygpath -m "$root/mirror")"
+    export GIT_CONFIG_GLOBAL="$root/gitconfig"
+    git config --global "url.file://$root/mirror/.insteadOf" "$SVEN_GITHUB_MIRROR/"
+else
+    export SVEN_GITHUB_MIRROR="file://$root/mirror"
+fi
 export GIT_AUTHOR_NAME=sven GIT_AUTHOR_EMAIL=sven@test GIT_COMMITTER_NAME=sven GIT_COMMITTER_EMAIL=sven@test
 
 publish() {
@@ -60,7 +66,7 @@ void main() {
     println(mathlib::triple(7) + geom::square(3));
 }
 SRC
-[ "$("$sven" run | tail -1)" = 30 ]
+[ "$("$sven" run | tail -1 | tr -d '\r')" = 30 ]
 "$sven" tree | grep -q 'geom 0.2.0 (github bob/geom@v0.2.0, release, signed)'
 "$sven" audit | grep -q '0 problems'
 
@@ -112,7 +118,10 @@ publish "$evil" v2.0.0
 rejects "unproven guarantees" install mallory/evil --allow trust
 
 library "$evil" evil 3.0.0 'void run() {}'
-ln -sf /etc/passwd "$evil/src/leak.sven"
+printf /etc/passwd >"$evil/src/leak.sven"
+git -C "$evil" config core.symlinks false
+link=$(git -C "$evil" hash-object -w src/leak.sven)
+git -C "$evil" update-index --add --cacheinfo "120000,$link,src/leak.sven"
 publish "$evil" v3.0.0
 rejects "link or special file" install mallory/evil
 

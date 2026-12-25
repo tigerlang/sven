@@ -9,15 +9,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+        include:
+          - { os: ubuntu-24.04, platform: linux-x86_64 }
+          - { os: ubuntu-24.04-arm, platform: linux-arm64 }
+          - { os: macos-26, platform: macos-arm64 }
+          - { os: macos-15-intel, platform: macos-x86_64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y llvm-18-dev zlib1g-dev
       - if: runner.os == 'macOS'
-        run: brew install llvm@18
+        run: brew list --versions llvm@18 >/dev/null || brew install llvm@18
       - run: make cvc5 && make -j4 && make test
+      - name: package
+        run: |
+          name="sven-${GITHUB_REF_NAME//\//-}-${{ matrix.platform }}"
+          mkdir -p "dist/$name/lib"
+          cp sven README.md "dist/$name/"
+          cp -R lib/std "dist/$name/lib/"
+          "dist/$name/sven" compile examples/tour.sven -o "$RUNNER_TEMP/tour"
+          tar -czf "dist/$name.tar.gz" -C dist "$name"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
 
   windows:
     if: github.event.created
@@ -33,6 +50,44 @@ jobs:
         with:
           msystem: UCRT64
           install: >-
-            make unzip curl git openssh diffutils
+            make unzip zip curl git openssh diffutils
             mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-llvm mingw-w64-ucrt-x86_64-zlib
       - run: make cvc5 && make -j4 && make test
+      - name: package
+        run: |
+          name="sven-${GITHUB_REF_NAME//\//-}-windows-x86_64"
+          mkdir -p "dist/$name/lib"
+          cp sven.exe libcvc5.dll libc++.dll README.md "dist/$name/"
+          cp -R lib/std "dist/$name/lib/"
+          ldd sven.exe | awk '$3 ~ /^\/ucrt64\// { print $3 }' | xargs -I{} cp {} "dist/$name/"
+          "dist/$name/sven.exe" compile examples/tour.sven -o tour-smoke
+          (cd dist && zip -qr "$name.zip" "$name")
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x86_64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    needs: [unix, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          notes="Requirements: Linux needs libllvm18 and gcc; macOS needs llvm@18 (Homebrew) and the Xcode command line tools; Windows needs MSYS2 UCRT64 gcc."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "$TAG" --notes "$notes" --draft=false
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --notes "$notes" --verify-tag
+          fi

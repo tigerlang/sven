@@ -34,7 +34,9 @@ Project *project_open(bool required) {
             project->manifest = manifest_load(dir);
             return project;
         }
-        *strrchr(dir, '/') = 0;
+        char *slash = strrchr(dir, '/');
+        if (!slash) break;
+        *slash = 0;
     }
     if (required) fatal("sven.toml not found in this directory or any parent");
     return NULL;
@@ -369,6 +371,27 @@ int command_audit(bool offline) {
     return problems ? 1 : 0;
 }
 
+static void copy_package_file(const char *from, const char *to) {
+    FILE *in = fopen(from, "rb");
+    if (!in) fatal("cannot read %s", from);
+    make_dirs(path_dir(to));
+    FILE *out = fopen(to, "wb");
+    if (!out) {
+        fclose(in);
+        fatal("cannot write %s", to);
+    }
+    char buffer[8192];
+    size_t got;
+    bool failed = false;
+    while ((got = fread(buffer, 1, sizeof buffer, in)) > 0)
+        if (fwrite(buffer, 1, got, out) != got) {
+            failed = true;
+            break;
+        }
+    if (ferror(in) || fclose(in) || fclose(out)) failed = true;
+    if (failed) fatal("cannot copy %s", from);
+}
+
 void command_package(const char *key) {
     Project *project = project_open(true);
     Resolve options = {0};
@@ -383,27 +406,30 @@ void command_package(const char *key) {
 
     Vec files = {0};
     list_package_files(project->root, &files);
+    char *work = path_join(project->root, ".sven/tmp/package");
+    remove_tree(work);
+    char *stage = path_join(work, own->name);
+    for (int i = 0; i < files.len; i++)
+        copy_package_file(path_join(project->root, files.items[i]), path_join(stage, files.items[i]));
     char *dist = path_join(project->root, "dist"), *archive = path_join(dist, ASSET_NAME);
     make_dirs(dist);
+    unlink(archive);
+    char *argv[8];
+    int argc = 0;
+    argv[argc++] = "tar";
+    argv[argc++] = "-czf";
+    argv[argc++] = archive;
+#ifdef _WIN32
     char *version, *probe[] = {"tar", "--version", NULL};
     if (run_tool(probe, NULL, &version, true)) fatal("tar is not available");
-    bool bsd = strstr(version, "bsdtar") != NULL;
-    char *prefix = str_format(bsd ? ",^,%s/," : "s,^,%s/,", own->name);
-    const char *gnu_head[] = {"tar", "-czf", archive, "--owner=0", "--group=0", "--transform", prefix};
-    const char *bsd_head[] = {"tar", "-czf", archive, "--uid", "0", "--gid", "0", "-s", prefix};
-    const char **head = bsd ? bsd_head : gnu_head;
-    int nhead = bsd ? 9 : 7;
-    char **argv = xalloc(sizeof *argv * (files.len + 16));
-    int argc = 0;
-    for (int i = 0; i < nhead; i++) argv[argc++] = (char *)head[i];
-#ifdef _WIN32
-    if (!bsd) argv[argc++] = "--force-local";
+    if (!strstr(version, "bsdtar")) argv[argc++] = "--force-local";
 #endif
     argv[argc++] = "-C";
-    argv[argc++] = project->root;
-    argv[argc++] = "--";
-    for (int i = 0; i < files.len; i++) argv[argc++] = files.items[i];
+    argv[argc++] = work;
+    argv[argc++] = own->name;
+    argv[argc] = NULL;
     if (run_tool(argv, NULL, NULL, false)) fatal("tar failed");
+    remove_tree(work);
     char *checksum = str_format("%s  " ASSET_NAME "\n", file_sha256(archive));
     if (!write_text(str_format("%s.sha256", archive), checksum)) fatal("cannot write the checksum");
     unlink(str_format("%s.sig", archive));
