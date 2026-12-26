@@ -1,0 +1,8 @@
+// error: assertion may fail
+void main() {
+    i32 sum = 0;
+    for (i32 i in 0..10) {
+        sum += i;
+    }
+    assert(sum == 46);
+}

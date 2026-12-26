@@ -1,0 +1,7 @@
+// error: integer overflow
+void main() {
+    i32 sum = 0;
+    for (i32 i in 0..100000) {
+        sum += i;
+    }
+}

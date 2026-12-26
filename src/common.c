@@ -5,7 +5,8 @@
 
 #include "platform.h"
 
-int diag_errors;
+int diag_errors, diag_muted, diag_suppressed;
+const char *diag_note;
 
 void vec_push(Vec *vec, void *item) {
     if (vec->len == vec->cap) {
@@ -86,16 +87,22 @@ void *xgrow(void *items, int count, size_t size) {
 
 void diag_warning(Loc loc, const char *format, ...) {
     va_list args;
+    if (diag_muted) return;
     va_start(args, format);
     if (loc.source) fprintf(stderr, "%s:%d:%d: ", loc.source->path, loc.line, loc.col);
     fputs("warning: ", stderr);
     vfprintf(stderr, format, args);
     fputc('\n', stderr);
+    if (diag_note) fprintf(stderr, "      note: %s\n", diag_note);
     va_end(args);
 }
 
 void diag_error(Loc loc, const char *category, const char *format, ...) {
     va_list args;
+    if (diag_muted) {
+        diag_suppressed++;
+        return;
+    }
     diag_errors++;
     if (loc.source) fprintf(stderr, "%s:%d:%d: ", loc.source->path, loc.line, loc.col);
     fprintf(stderr, "error[%s]: ", category);
@@ -103,6 +110,7 @@ void diag_error(Loc loc, const char *category, const char *format, ...) {
     vfprintf(stderr, format, args);
     va_end(args);
     fputc('\n', stderr);
+    if (diag_note) fprintf(stderr, "      note: %s\n", diag_note);
     if (!loc.source) return;
     const char *line = loc.source->text;
     for (int i = 1; i < loc.line && line; i++) {

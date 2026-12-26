@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define SVEN_VERSION "0.1.0"
+#define SVEN_VERSION "0.1.1"
 
 typedef struct {
     void **items;
@@ -40,7 +40,8 @@ bool file_exists(const char *path);
 char *path_join(const char *dir, const char *name);
 char *path_dir(const char *path);
 
-extern int diag_errors;
+extern int diag_errors, diag_muted, diag_suppressed;
+extern const char *diag_note;
 void diag_error(Loc loc, const char *category, const char *format, ...);
 void diag_warning(Loc loc, const char *format, ...);
 void *xgrow(void *items, int count, size_t size);

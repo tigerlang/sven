@@ -14,11 +14,15 @@ typedef struct {
     bool spec, ensures, invariant;
     int quantified;
     Vec *raw_uses;
+    Decl *inst;
 } Ctx;
 
 static Type *resolve_decl_type(Ctx *ctx, Decl *decl);
 static Type *check_expr(Ctx *ctx, Expr *e, Type *expected);
+static Type *check_int(Expr *e, Type *expected);
 static void resolve_struct(Ctx *ctx, StructDecl *sd);
+static Type *value_type(Ctx *ctx, TypeExpr *te, const char *where);
+static Decl *instantiate(Ctx *ctx, Decl *generic, Type **args, Loc loc);
 
 #define PRIM(name, ...) static Type name = {__VA_ARGS__}
 PRIM(t_void, .kind = TY_VOID);
@@ -274,10 +278,38 @@ static Type *raw_pointer(Type *elem) {
     return type;
 }
 
+static Type *bound_type(Ctx *ctx, const char *name) {
+    for (int i = 0; ctx->inst && i < ctx->inst->generics.len; i++)
+        if (!strcmp(ctx->inst->generics.items[i], name)) return ctx->inst->type_args[i];
+    return NULL;
+}
+
+static Decl *explicit_instance(Ctx *ctx, Decl *generic, const Vec *targs, Loc loc) {
+    if (targs->len != generic->generics.len) {
+        diag_error(loc, "type", "'%s' takes %d type arguments, got %d", generic->name, generic->generics.len,
+                   targs->len);
+        return NULL;
+    }
+    Type **args = xalloc(sizeof *args * targs->len);
+    for (int i = 0; i < targs->len; i++) args[i] = value_type(ctx, targs->items[i], "a type argument");
+    return instantiate(ctx, generic, args, loc);
+}
+
 static Type *resolve_type(Ctx *ctx, TypeExpr *te) {
-    Type *type = primitive(te->name);
+    Type *type = NULL;
+    if (!te->args.len) {
+        type = primitive(te->name);
+        if (!type) type = bound_type(ctx, te->name);
+    }
     if (!type) {
         Decl *hidden = NULL, *decl = lookup(ctx, te->name, &hidden);
+        if (decl && decl->generics.len && (decl->kind == DECL_STRUCT || decl->kind == DECL_ENUM)) {
+            bool current = !te->args.len && ctx->inst && ctx->inst->origin == decl;
+            decl = current ? ctx->inst : explicit_instance(ctx, decl, &te->args, te->loc);
+            if (!decl) return &t_i32;
+        } else if (decl && te->args.len) {
+            diag_error(te->loc, "type", "'%s' is not generic", te->name);
+        }
         if (decl) type = resolve_decl_type(ctx, decl);
         if (!type) {
             unknown(te->loc, "type", te->name, hidden);
@@ -375,7 +407,8 @@ static Type *refined(Ctx *ctx, Type *base, const char *name, Expr *pred) {
     refine->pred = pred;
     refine->self = make_var("self", base, pred->loc, 0);
     refine->next = base->refine;
-    Ctx inner = {.program = ctx->program, .module = ctx->module, .ns = ctx->ns, .raw_uses = ctx->raw_uses};
+    Ctx inner = {.program = ctx->program, .module = ctx->module, .ns = ctx->ns, .raw_uses = ctx->raw_uses,
+                 .inst = ctx->inst};
     vec_push(&inner.scope, refine->self);
     check_spec(&inner, pred);
     Type *type = xcopy(base, sizeof *base);
@@ -384,7 +417,8 @@ static Type *refined(Ctx *ctx, Type *base, const char *name, Expr *pred) {
 }
 
 static Ctx decl_ctx(Ctx *ctx, Decl *decl) {
-    return (Ctx){.program = ctx->program, .module = decl->module, .ns = decl->ns, .raw_uses = ctx->raw_uses};
+    return (Ctx){.program = ctx->program, .module = decl->module, .ns = decl->ns, .raw_uses = ctx->raw_uses,
+                 .inst = decl->origin ? decl : NULL};
 }
 
 static Type *resolve_decl_type(Ctx *ctx, Decl *decl) {
@@ -668,17 +702,164 @@ static Type *check_builtin(Ctx *ctx, Expr *e) {
     return &t_void;
 }
 
-static Type *check_call(Ctx *ctx, Expr *e) {
+static bool is_generic_param(const Decl *generic, const char *name, int *index) {
+    for (int i = 0; i < generic->generics.len; i++) {
+        if (strcmp(generic->generics.items[i], name)) continue;
+        *index = i;
+        return true;
+    }
+    return false;
+}
+
+static bool mentions_generic(const Decl *generic, const TypeExpr *te) {
+    int index;
+    if (!te->args.len && is_generic_param(generic, te->name, &index)) return true;
+    for (int i = 0; i < te->args.len; i++)
+        if (mentions_generic(generic, te->args.items[i])) return true;
+    return false;
+}
+
+static const char *last_segment(const char *name) {
+    char *head, *tail;
+    return split_path(name, &head, &tail) ? tail : name;
+}
+
+static Decl *instance_of(const Type *type) {
+    if (!type) return NULL;
+    if (type->kind == TY_STRUCT) return type->sd->decl;
+    return type->kind == TY_ENUM ? type->ed->decl : NULL;
+}
+
+static void unify(const Decl *generic, const TypeExpr *te, Type *type, Type **bound, bool keep) {
+    if (!type) return;
+    if ((type->kind == TY_PTR || type->kind == TY_REF) && !te->star && (te->amp || (te->ndims && !te->is_own)))
+        type = type->elem;
+    for (int i = 0; i < te->ndims; i++) {
+        if (type->kind == TY_STR) type = &t_u8;
+        else if (type->kind == TY_ARRAY || type->kind == TY_SLICE || type->kind == TY_OWNSLICE) type = type->elem;
+        else return;
+    }
+    if (te->star) {
+        if (type->kind != TY_PTR && type->kind != TY_RAW && type->kind != TY_REF) return;
+        type = type->elem;
+    }
+    int index;
+    if (!te->args.len && is_generic_param(generic, te->name, &index)) {
+        Type *old = bound[index];
+        if (!old || (!keep && type->kind == TY_PTR && type->nullable)) bound[index] = type;
+        else if (!keep && !same_exact(old, type) && same_type(old, type)) bound[index] = unrefined(old);
+        return;
+    }
+    Decl *decl = instance_of(type);
+    if (!decl || !decl->origin || strcmp(decl->origin->name, last_segment(te->name))) return;
+    for (int i = 0; i < te->args.len && i < decl->origin->generics.len; i++)
+        unify(generic, te->args.items[i], decl->type_args[i], bound, keep);
+}
+
+static Decl *specialize(Ctx *ctx, Decl *generic, const Vec *targs, Type *expected, const TypeExpr *result,
+                        TypeExpr **patterns, Expr **args, int count, Loc loc) {
+    if (targs->len) return explicit_instance(ctx, generic, targs, loc);
+    Decl *wanted = instance_of(expected);
+    if (wanted && wanted->origin == generic && (!result || !strcmp(last_segment(result->name), generic->name)))
+        return wanted;
+    Type **bound = xalloc(sizeof *bound * generic->generics.len);
+    for (int i = 0; i < count; i++) {
+        if (!mentions_generic(generic, patterns[i]) || is_untyped(args[i]) || args[i]->kind == EX_NULL) continue;
+        Type *type;
+        if (args[i]->kind == EX_SLICE) {
+            Expr *base;
+            check_slice_base(ctx, args[i], &base);
+            if (!base->type) return NULL;
+            Type *from = base->type;
+            if (from->kind == TY_STR) from = &t_u8;
+            else if (from->kind == TY_ARRAY || from->kind == TY_SLICE || from->kind == TY_OWNSLICE) from = from->elem;
+            else continue;
+            type = new_type(TY_SLICE, from);
+        } else {
+            type = check_expr(ctx, args[i], NULL);
+            args[i]->checked = true;
+        }
+        if (!type) return NULL;
+        unify(generic, patterns[i], type, bound, false);
+    }
+    if (result && expected) unify(generic, result, expected, bound, true);
+    for (int i = 0; i < count; i++)
+        if (is_untyped(args[i]))
+            unify(generic, patterns[i], args[i]->kind == EX_INT ? check_int(args[i], NULL) : &t_i32, bound, true);
+    for (int i = 0; i < generic->generics.len; i++) {
+        if (bound[i]) continue;
+        diag_error(loc, "type", "cannot infer type argument '%s' of '%s'; write it as '%s<...>'",
+                   (char *)generic->generics.items[i], generic->name, generic->name);
+        return NULL;
+    }
+    return instantiate(ctx, generic, bound, loc);
+}
+
+static Decl *specialize_call(Ctx *ctx, Decl *generic, Func *pattern, Expr *e, Type *expected) {
+    int count = pattern->params.len;
+    if (!e->targs.len && e->args.len != count) {
+        diag_error(e->loc, "type", "'%s' expects %d arguments, got %d", pattern->name, count, e->args.len);
+        return NULL;
+    }
+    if (e->args.len < count) count = e->args.len;
+    TypeExpr **patterns = xalloc(sizeof *patterns * (count + 1));
+    for (int i = 0; i < count; i++) patterns[i] = ((Var *)pattern->params.items[i])->texpr;
+    return specialize(ctx, generic, &e->targs, expected, pattern->ret_texpr, patterns, (Expr **)e->args.items, count,
+                      e->loc);
+}
+
+static bool variant_literal(Ctx *ctx, Expr *e, Type *expected, Type **out) {
+    char *head, *tail;
+    if (!split_path(e->name, &head, &tail)) return false;
+    Decl *hidden = NULL, *decl = lookup(ctx, head, &hidden);
+    if (!decl || decl->kind == DECL_STRUCT || decl->kind == DECL_FUNC || decl->kind == DECL_CONST) return false;
+    *out = NULL;
+    if (decl->kind == DECL_ENUM && decl->generics.len) {
+        Variant *pattern = find_variant(decl->node, tail);
+        if (!pattern) return false;
+        if (!e->targs.len && e->args.len != pattern->texprs.len) {
+            diag_error(e->loc, "type", "variant '%s' takes %d values, got %d", pattern->name, pattern->texprs.len,
+                       e->args.len);
+            return true;
+        }
+        int count = e->args.len < pattern->texprs.len ? e->args.len : pattern->texprs.len;
+        decl = specialize(ctx, decl, &e->targs, expected, NULL, (TypeExpr **)pattern->texprs.items,
+                          (Expr **)e->args.items, count, e->loc);
+        if (!decl) return true;
+    } else if (e->targs.len) {
+        diag_error(e->loc, "type", "'%s' is not generic", head);
+    }
+    Type *type = resolve_decl_type(ctx, decl);
+    Variant *variant = type && type->kind == TY_ENUM ? find_variant(type->ed, tail) : NULL;
+    if (!variant) return false;
+    *out = enum_literal(ctx, e, variant);
+    return true;
+}
+
+static Type *check_call(Ctx *ctx, Expr *e, Type *expected) {
     if (!strcmp(e->name, "print") || !strcmp(e->name, "println") || !strcmp(e->name, "take"))
         return check_builtin(ctx, e);
-    Variant *variant = variant_by_path(ctx, e->name);
-    if (variant) return enum_literal(ctx, e, variant);
+    Type *literal;
+    if (variant_literal(ctx, e, expected, &literal)) return literal;
     char *head, *tail;
     if (split_path(e->name, &head, &tail)) {
         Decl *hidden = NULL, *decl = lookup(ctx, head, &hidden);
+        if (decl && decl->kind == DECL_ALIAS) {
+            Type *type = resolve_decl_type(ctx, decl);
+            if (type && type->kind == TY_STRUCT) decl = type->sd->decl;
+        }
         if (decl && decl->kind == DECL_STRUCT) {
             Func *method = find_method(decl->node, tail);
-            if (method && method->is_static) return finish_call(ctx, e, method);
+            if (method && method->is_static) {
+                if (decl->generics.len && !decl->origin) {
+                    decl = specialize_call(ctx, decl, method, e, expected);
+                    if (!decl) return NULL;
+                    method = find_method(decl->node, tail);
+                } else if (e->targs.len) {
+                    diag_error(e->loc, "type", "'%s' is not generic", head);
+                }
+                return finish_call(ctx, e, method);
+            }
         }
     } else if (ctx->func && ctx->func->owner) {
         Func *method = find_method(ctx->func->owner, e->name);
@@ -699,6 +880,12 @@ static Type *check_call(Ctx *ctx, Expr *e) {
     if (!decl || decl->kind != DECL_FUNC) {
         unknown(e->loc, "function", e->name, hidden);
         return NULL;
+    }
+    if (decl->generics.len) {
+        decl = specialize_call(ctx, decl, decl->node, e, expected);
+        if (!decl) return NULL;
+    } else if (e->targs.len) {
+        diag_error(e->loc, "type", "'%s' is not generic", e->name);
     }
     return finish_call(ctx, e, decl->node);
 }
@@ -728,7 +915,7 @@ static Type *self_field(Ctx *ctx, Expr *e, int index) {
     return ((Field *)ctx->self_struct->fields.items[index])->type;
 }
 
-static Type *check_name(Ctx *ctx, Expr *e) {
+static Type *check_name(Ctx *ctx, Expr *e, Type *expected) {
     for (int i = ctx->scope.len - 1; i >= 0; i--) {
         Var *var = ctx->scope.items[i];
         if (strcmp(var->name, e->name)) continue;
@@ -745,8 +932,8 @@ static Type *check_name(Ctx *ctx, Expr *e) {
         int index = find_field(ctx->self_struct, e->name);
         if (index >= 0) return self_field(ctx, e, index);
     }
-    Variant *variant = variant_by_path(ctx, e->name);
-    if (variant) return enum_literal(ctx, e, variant);
+    Type *literal;
+    if (variant_literal(ctx, e, expected, &literal)) return literal;
     Decl *hidden = NULL, *decl = lookup(ctx, e->name, &hidden);
     if (decl && decl->kind == DECL_CONST) {
         resolve_const(ctx, decl);
@@ -820,14 +1007,16 @@ static Type *check_binary(Ctx *ctx, Expr *e, Type *expected) {
     return comparison ? &t_bool : unrefined(left);
 }
 
-static Type *check_struct_literal(Ctx *ctx, Expr *e) {
-    Decl *hidden = NULL, *decl = lookup(ctx, e->name, &hidden);
-    Type *type = decl ? resolve_decl_type(ctx, decl) : NULL;
-    if (!type || type->kind != TY_STRUCT) {
+static Type *check_struct_literal(Ctx *ctx, Expr *e, Type *expected) {
+    Type *type = e->targs.len ? NULL : bound_type(ctx, e->name);
+    Decl *hidden = NULL, *decl = type ? NULL : lookup(ctx, e->name, &hidden);
+    bool generic = decl && decl->kind == DECL_STRUCT && decl->generics.len;
+    if (decl && !generic) type = resolve_decl_type(ctx, decl);
+    if (!generic && (!type || type->kind != TY_STRUCT)) {
         unknown(e->loc, "struct", e->name, hidden);
         return NULL;
     }
-    StructDecl *sd = type->sd;
+    StructDecl *sd = generic ? decl->node : type->sd;
     Expr **ordered = xalloc(sizeof *ordered * (sd->fields.len + 1));
     for (int i = 0; i < e->args.len; i++) {
         char *name = e->names.items[i];
@@ -838,18 +1027,29 @@ static Type *check_struct_literal(Ctx *ctx, Expr *e) {
         }
         ordered[index] = e->args.items[i];
     }
+    for (int i = 0; i < sd->fields.len; i++) {
+        if (ordered[i]) continue;
+        diag_error(e->loc, "type", "missing field '%s' in '%s'", ((Field *)sd->fields.items[i])->name, sd->name);
+        return type;
+    }
+    if (generic) {
+        TypeExpr **patterns = xalloc(sizeof *patterns * (sd->fields.len + 1));
+        for (int i = 0; i < sd->fields.len; i++) patterns[i] = ((Field *)sd->fields.items[i])->texpr;
+        decl = specialize(ctx, decl, &e->targs, expected, NULL, patterns, ordered, sd->fields.len, e->loc);
+        if (!decl) return NULL;
+        sd = decl->node;
+        type = sd->type;
+    } else if (e->targs.len) {
+        diag_error(e->loc, "type", "'%s' is not generic", e->name);
+    }
     Vec args = {0};
     for (int i = 0; i < sd->fields.len; i++) {
-        Field *field = sd->fields.items[i];
-        if (!ordered[i]) {
-            diag_error(e->loc, "type", "missing field '%s' in '%s'", field->name, sd->name);
-            return type;
-        }
-        coerce(ctx, ordered[i], field->type);
+        coerce(ctx, ordered[i], ((Field *)sd->fields.items[i])->type);
         mark_move(ctx, ordered[i]);
         vec_push(&args, ordered[i]);
     }
     e->args = args;
+    e->targs = (Vec){0};
     return type;
 }
 
@@ -890,9 +1090,9 @@ static Type *infer(Ctx *ctx, Expr *e, Type *expected) {
         if (expected && expected->nullable) return expected;
         diag_error(e->loc, "type", "'null' needs a nullable pointer type");
         return NULL;
-    case EX_NAME: return check_name(ctx, e);
+    case EX_NAME: return check_name(ctx, e, expected);
     case EX_VAR: return e->var->type;
-    case EX_CALL: return check_call(ctx, e);
+    case EX_CALL: return check_call(ctx, e, expected);
     case EX_METHOD: {
         if (!check_expr(ctx, e->lhs, NULL)) return NULL;
         auto_deref(e->lhs);
@@ -991,7 +1191,7 @@ static Type *infer(Ctx *ctx, Expr *e, Type *expected) {
             diag_error(e->loc, "type", "cannot cast '%s' to '%s'", type_name(from), type_name(to));
         return to;
     }
-    case EX_STRUCT_LIT: return check_struct_literal(ctx, e);
+    case EX_STRUCT_LIT: return check_struct_literal(ctx, e, expected);
     case EX_ENUM_LIT: return e->variant->owner->type;
     case EX_ARRAY_LIT:
     case EX_ARRAY_REPEAT: return check_array(ctx, e, expected);
@@ -999,7 +1199,8 @@ static Type *infer(Ctx *ctx, Expr *e, Type *expected) {
         if (ctx->spec) diag_error(e->loc, "type", "'new' is not allowed in specifications");
         Type *elem;
         if (e->lhs->kind == EX_STRUCT_LIT) {
-            elem = check_expr(ctx, e->lhs, NULL);
+            bool pointer = expected && (expected->kind == TY_PTR || expected->kind == TY_RAW);
+            elem = check_expr(ctx, e->lhs, pointer ? expected->elem : NULL);
         } else {
             elem = value_type(ctx, e->texpr, "an allocation");
             coerce(ctx, e->lhs, elem);
@@ -1052,7 +1253,7 @@ static Type *infer(Ctx *ctx, Expr *e, Type *expected) {
 }
 
 static Type *check_expr(Ctx *ctx, Expr *e, Type *expected) {
-    if (e->kind == EX_FIELD && e->type) return e->type;
+    if (e->checked || (e->kind == EX_FIELD && e->type)) return e->type;
     Type *type = infer(ctx, e, expected);
     e->type = type;
     return type;
@@ -1138,15 +1339,22 @@ static void check_predicate_use(Ctx *ctx, Expr *e, Func *pred) {
     ctx->spec = saved;
 }
 
-static Func *find_predicate(Ctx *ctx, const char *name) {
-    Decl *hidden = NULL, *decl = lookup(ctx, name, &hidden);
-    if (!decl || decl->kind != DECL_FUNC) return NULL;
-    Func *func = decl->node;
-    return func->is_predicate ? func : NULL;
+static bool predicate_use(Ctx *ctx, Expr *e) {
+    Decl *hidden = NULL, *decl = lookup(ctx, e->name, &hidden);
+    if (!decl || decl->kind != DECL_FUNC || !((Func *)decl->node)->is_predicate) return false;
+    if (decl->generics.len) {
+        bool saved = ctx->spec;
+        ctx->spec = true;
+        decl = specialize_call(ctx, decl, decl->node, e, NULL);
+        ctx->spec = saved;
+    } else if (e->targs.len) {
+        diag_error(e->loc, "type", "'%s' is not generic", e->name);
+    }
+    if (decl) check_predicate_use(ctx, e, decl->node);
+    return true;
 }
 
 static void check_assertion(Ctx *ctx, Expr *e) {
-    Func *pred;
     if (e->kind == EX_BINARY && (e->op == OP_LAND || e->op == OP_IMPLIES)) {
         if (e->op == OP_IMPLIES) check_spec(ctx, e->lhs);
         else check_assertion(ctx, e->lhs);
@@ -1170,9 +1378,7 @@ static void check_assertion(Ctx *ctx, Expr *e) {
         Type *type = check_expr(ctx, e->lhs, NULL);
         ctx->spec = saved;
         if (type && type->kind != TY_RAW) diag_error(e->loc, "type", "'acc' needs a '*' pointer");
-    } else if (e->kind == EX_CALL && (pred = find_predicate(ctx, e->name))) {
-        check_predicate_use(ctx, e, pred);
-    } else {
+    } else if (e->kind != EX_CALL || !predicate_use(ctx, e)) {
         check_spec(ctx, e);
     }
 }
@@ -1206,8 +1412,16 @@ static void check_match(Ctx *ctx, Stmt *s) {
             char *head, *tail;
             char *name = arm->pattern->kind == EX_NAME ? arm->pattern->name : "";
             if (split_path(name, &head, &tail)) {
-                Variant *full = variant_by_path(ctx, name);
-                arm->variant = full && full->owner == type->ed ? full : NULL;
+                Decl *hidden = NULL, *decl = lookup(ctx, head, &hidden);
+                if (decl && decl->generics.len) {
+                    Vec *targs = &arm->pattern->targs;
+                    bool same = type->ed->decl->origin == decl &&
+                                (!targs->len || explicit_instance(ctx, decl, targs, arm->loc) == type->ed->decl);
+                    arm->variant = same ? find_variant(type->ed, tail) : NULL;
+                } else {
+                    Variant *full = variant_by_path(ctx, name);
+                    arm->variant = full && full->owner == type->ed ? full : NULL;
+                }
             } else {
                 arm->variant = find_variant(type->ed, name);
             }
@@ -1356,12 +1570,10 @@ static void check_stmt(Ctx *ctx, Stmt *s) {
     }
     case ST_ASSERT: check_spec(ctx, s->expr); break;
     case ST_FOLD:
-    case ST_UNFOLD: {
-        Func *pred = s->expr->kind == EX_CALL ? find_predicate(ctx, s->expr->name) : NULL;
-        if (pred) check_predicate_use(ctx, s->expr, pred);
-        else diag_error(s->loc, "type", "'fold' and 'unfold' need a predicate");
+    case ST_UNFOLD:
+        if (s->expr->kind != EX_CALL || !predicate_use(ctx, s->expr))
+            diag_error(s->loc, "type", "'fold' and 'unfold' need a predicate");
         break;
-    }
     case ST_EXPR: {
         check_expr(ctx, s->expr, NULL);
         ExprKind kind = s->expr->kind;
@@ -1370,6 +1582,13 @@ static void check_stmt(Ctx *ctx, Stmt *s) {
         break;
     }
     }
+}
+
+static void complete_struct(Ctx *ctx, Type *type) {
+    while (type->kind == TY_ARRAY) type = type->elem;
+    if (type->kind != TY_STRUCT || type->sd->state == 2) return;
+    Ctx other = decl_ctx(ctx, type->sd->decl);
+    resolve_struct(&other, type->sd);
 }
 
 static void resolve_struct(Ctx *ctx, StructDecl *sd) {
@@ -1385,15 +1604,7 @@ static void resolve_struct(Ctx *ctx, StructDecl *sd) {
             if (!strcmp(((Field *)sd->fields.items[j])->name, field->name))
                 diag_error(field->loc, "name", "duplicate field '%s'", field->name);
         Type *type = value_type(ctx, field->texpr, "a field");
-        Type *inner = type;
-        while (inner->kind == TY_ARRAY) inner = inner->elem;
-        if (inner->kind == TY_STRUCT && inner->sd->state != 2) {
-            Decl *hidden = NULL, *decl = lookup(ctx, field->texpr->name, &hidden);
-            if (decl) {
-                Ctx other = decl_ctx(ctx, decl);
-                resolve_struct(&other, inner->sd);
-            }
-        }
+        complete_struct(ctx, type);
         if (field->where) type = refined(ctx, type, NULL, field->where);
         field->type = type;
     }
@@ -1402,6 +1613,8 @@ static void resolve_struct(Ctx *ctx, StructDecl *sd) {
 
 static void resolve_enum(Ctx *ctx, EnumDecl *ed) {
     __int128 next = 0;
+    if (ed->state) return;
+    ed->state = 1;
     if (!ed->variants.len) diag_error(ed->loc, "type", "enum '%s' has no variants", ed->name);
     for (int i = 0; i < ed->variants.len; i++) {
         Variant *variant = ed->variants.items[i];
@@ -1419,6 +1632,7 @@ static void resolve_enum(Ctx *ctx, EnumDecl *ed) {
         }
         for (int j = 0; j < variant->texprs.len; j++) {
             Type *type = value_type(ctx, variant->texprs.items[j], "a payload");
+            complete_struct(ctx, type);
             if (type_is_linear(type)) diag_error(variant->loc, "type", "enum payloads cannot own memory");
             if (type->kind == TY_ENUM && type->ed == ed)
                 diag_error(variant->loc, "type", "enum '%s' contains itself", ed->name);
@@ -1590,6 +1804,96 @@ static void check_raw_types(Vec *uses) {
     }
 }
 
+static void register_decl(Program *program, Decl *decl) {
+    vec_push(&program->decls, decl);
+    if (decl->generics.len && !decl->origin) return;
+    if (decl->kind == DECL_STRUCT) {
+        StructDecl *sd = decl->node;
+        sd->type = new_type(TY_STRUCT, NULL);
+        sd->type->sd = sd;
+        sd->self = make_var("self", sd->type, sd->loc, 0);
+        sd->decl = decl;
+        vec_push(&program->structs, sd);
+    } else if (decl->kind == DECL_ENUM) {
+        EnumDecl *ed = decl->node;
+        ed->type = new_type(TY_ENUM, NULL);
+        ed->type->ed = ed;
+        ed->decl = decl;
+        vec_push(&program->enums, ed);
+    }
+}
+
+static void run_phase(Ctx *root, Decl *decl) {
+    int phase = decl->phase++;
+    if (decl->generics.len && !decl->origin) return;
+    const char *note = diag_note;
+    diag_note = decl->note;
+    Program *program = root->program;
+    Ctx ctx = decl_ctx(root, decl);
+    if (phase == 0 && decl->kind == DECL_STRUCT) resolve_struct(&ctx, decl->node);
+    if (phase == 1 && decl->kind == DECL_ENUM) resolve_enum(&ctx, decl->node);
+    if (phase == 1 && decl->kind == DECL_CONST) resolve_const(&ctx, decl);
+    if (phase == 1 && decl->kind == DECL_ALIAS) resolve_decl_type(&ctx, decl);
+    if (phase == 3 && decl->kind == DECL_STRUCT) check_invariants(&ctx, decl->node);
+    Vec funcs = {0};
+    if (decl->kind == DECL_FUNC) vec_push(&funcs, decl->node);
+    else if (decl->kind == DECL_STRUCT) funcs = ((StructDecl *)decl->node)->methods;
+    for (int i = 0; i < funcs.len; i++) {
+        Func *func = funcs.items[i];
+        Ctx inner = decl_ctx(root, decl);
+        if (phase == 2) {
+            func->full_name = func->owner ? str_format("%s::%s", decl->full_name, func->name) : decl->full_name;
+            func->note = decl->note;
+            resolve_signature(&inner, func);
+            vec_push(&program->funcs, func);
+            if (func->is_extern) check_extern(&inner, func);
+        }
+        if (phase == 4) check_function(&inner, func);
+    }
+    diag_note = note;
+}
+
+static Decl *instantiate(Ctx *ctx, Decl *generic, Type **args, Loc loc) {
+    int count = generic->generics.len;
+    for (int i = 0; i < generic->instances.len; i++) {
+        Decl *decl = generic->instances.items[i];
+        int same = 0;
+        while (same < count && same_exact(decl->type_args[same], args[same])) same++;
+        if (same == count) return decl;
+    }
+    int depth = ctx->inst ? ctx->inst->depth + 1 : 1;
+    if (depth > 32) {
+        diag_error(loc, "type", "instantiation of '%s' nests too deeply", generic->name);
+        return NULL;
+    }
+    char *list = type_name(args[0]);
+    for (int i = 1; i < count; i++) list = str_format("%s, %s", list, type_name(args[i]));
+    Decl *decl = parse_again(generic);
+    decl->origin = generic;
+    decl->type_args = args;
+    decl->depth = depth;
+    decl->full_name = str_format("%s<%s>", generic->full_name, list);
+    char *display = str_format("%s<%s>", generic->name, list);
+    decl->note = str_format("in instantiation of '%s' required at %s:%d:%d", display, loc.source->path, loc.line,
+                            loc.col);
+    vec_push(&generic->instances, decl);
+    Program *program = ctx->program;
+    register_decl(program, decl);
+    if (decl->kind == DECL_STRUCT) {
+        ((StructDecl *)decl->node)->name = display;
+        ((StructDecl *)decl->node)->note = decl->note;
+    } else if (decl->kind == DECL_ENUM) {
+        ((EnumDecl *)decl->node)->name = display;
+    } else {
+        ((Func *)decl->node)->name = display;
+    }
+    int ready = program->phase < 4 ? program->phase : 4;
+    int required = decl->kind == DECL_STRUCT ? 1 : decl->kind == DECL_ENUM ? 2 : 0;
+    Ctx root = {.program = program, .raw_uses = ctx->raw_uses};
+    while (decl->phase < (ready > required ? ready : required)) run_phase(&root, decl);
+    return decl;
+}
+
 bool check_program(Program *program) {
     for (int i = 0; i < program->modules.len; i++) {
         Module *module = program->modules.items[i];
@@ -1605,48 +1909,21 @@ bool check_program(Program *program) {
                     diag_error(decl->loc, "name", "'%s' is already defined in %s", decl->full_name,
                                other->module->source.path);
             }
-            vec_push(&program->decls, decl);
-            if (decl->kind == DECL_STRUCT) {
-                StructDecl *sd = decl->node;
-                sd->type = new_type(TY_STRUCT, NULL);
-                sd->type->sd = sd;
-                sd->self = make_var("self", sd->type, sd->loc, 0);
-                vec_push(&program->structs, sd);
-            } else if (decl->kind == DECL_ENUM) {
-                EnumDecl *ed = decl->node;
-                ed->type = new_type(TY_ENUM, NULL);
-                ed->type->ed = ed;
-                vec_push(&program->enums, ed);
+            if (decl->generics.len && decl->kind == DECL_FUNC) {
+                if (((Func *)decl->node)->is_extern)
+                    diag_error(decl->loc, "type", "extern functions cannot be generic");
+                if (!strcmp(decl->full_name, "main")) diag_error(decl->loc, "type", "'main' cannot be generic");
             }
+            register_decl(program, decl);
         }
     }
     if (diag_errors) return false;
     Vec raw_uses = {0};
     Ctx root = {.program = program, .raw_uses = &raw_uses};
-    for (int phase = 0; phase < 6; phase++) {
+    for (program->phase = 0; program->phase < 5; program->phase++) {
         for (int i = 0; i < program->decls.len; i++) {
             Decl *decl = program->decls.items[i];
-            Ctx ctx = decl_ctx(&root, decl);
-            if (phase == 0 && decl->kind == DECL_STRUCT) resolve_struct(&ctx, decl->node);
-            if (phase == 1 && decl->kind == DECL_ENUM) resolve_enum(&ctx, decl->node);
-            if (phase == 1 && decl->kind == DECL_CONST) resolve_const(&ctx, decl);
-            if (phase == 1 && decl->kind == DECL_ALIAS) resolve_decl_type(&ctx, decl);
-            if (phase == 3 && decl->kind == DECL_STRUCT) check_invariants(&ctx, decl->node);
-            if (decl->kind != DECL_FUNC && decl->kind != DECL_STRUCT) continue;
-            Vec funcs = {0};
-            if (decl->kind == DECL_FUNC) vec_push(&funcs, decl->node);
-            else funcs = ((StructDecl *)decl->node)->methods;
-            for (int j = 0; j < funcs.len; j++) {
-                Func *func = funcs.items[j];
-                if (phase == 2) {
-                    func->full_name = func->owner ? str_format("%s::%s", decl->full_name, func->name)
-                                                  : decl->full_name;
-                    resolve_signature(&ctx, func);
-                    vec_push(&program->funcs, func);
-                    if (func->is_extern) check_extern(&ctx, func);
-                }
-                if (phase == 4) check_function(&ctx, func);
-            }
+            if (decl->phase == program->phase) run_phase(&root, decl);
         }
         if (diag_errors) return false;
     }

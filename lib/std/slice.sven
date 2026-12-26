@@ -1,5 +1,5 @@
 namespace std::slice {
-    void fill(i64[] values, i64 value)
+    void fill<T>(T[] values, T value)
         ensures(forall(i in 0..values.len: values[i] == value))
     {
         for (i64 i in 0..values.len)
@@ -9,7 +9,7 @@ namespace std::slice {
         }
     }
 
-    void copy(const i64[] source, i64[] target)
+    void copy<T>(const T[] source, T[] target)
         requires(source.len == target.len)
         ensures(forall(i in 0..target.len: target[i] == source[i]))
     {
@@ -20,7 +20,7 @@ namespace std::slice {
         }
     }
 
-    void reverse_copy(const i64[] source, i64[] target)
+    void reverse_copy<T>(const T[] source, T[] target)
         requires(source.len == target.len)
         ensures(forall(i in 0..target.len: target[i] == source[source.len - 1 - i]))
     {
@@ -31,7 +31,7 @@ namespace std::slice {
         }
     }
 
-    bool equals(const i64[] lhs, const i64[] rhs)
+    bool equals<T>(const T[] lhs, const T[] rhs)
         ensures(result ==> lhs.len == rhs.len && forall(i in 0..lhs.len: lhs[i] == rhs[i]))
         ensures(!result ==> lhs.len != rhs.len || exists(i in 0..lhs.len: lhs[i] != rhs[i]))
     {
@@ -48,7 +48,7 @@ namespace std::slice {
         return true;
     }
 
-    i64 index_of(const i64[] values, i64 wanted)
+    i64 index_of<T>(const T[] values, T wanted)
         ensures(-1 <= result && result < values.len)
         ensures(result >= 0 ==> values[result] == wanted && forall(i in 0..result: values[i] != wanted))
         ensures(result < 0 ==> forall(i in 0..values.len: values[i] != wanted))
@@ -63,7 +63,7 @@ namespace std::slice {
         return -1;
     }
 
-    i64 min_index(const i64[] values)
+    i64 min_index<T>(const T[] values)
         requires(values.len > 0)
         ensures(0 <= result && result < values.len)
         ensures(forall(i in 0..values.len: values[result] <= values[i]))
@@ -80,7 +80,7 @@ namespace std::slice {
         return best;
     }
 
-    i64 max_index(const i64[] values)
+    i64 max_index<T>(const T[] values)
         requires(values.len > 0)
         ensures(0 <= result && result < values.len)
         ensures(forall(i in 0..values.len: values[result] >= values[i]))
@@ -111,7 +111,7 @@ namespace std::slice {
         return total;
     }
 
-    bool is_sorted(const i64[] values)
+    bool is_sorted<T>(const T[] values)
         ensures(result ==> forall(i in 0..values.len: forall(j in i..values.len: values[i] <= values[j])))
         ensures(!result ==> exists(i in 1..values.len: values[i - 1] > values[i]))
     {
@@ -125,7 +125,7 @@ namespace std::slice {
         return true;
     }
 
-    void gap_pass(i64[] values, i64 gap)
+    void gap_pass<T>(T[] values, i64 gap)
         requires(0 < gap && gap < values.len)
     {
         for (i64 i in gap..values.len) {
@@ -134,7 +134,7 @@ namespace std::slice {
                 invariant(0 <= j && j <= i)
                 decreases(j)
             {
-                i64 held = values[j];
+                T held = values[j];
                 values[j] = values[j - gap];
                 values[j - gap] = held;
                 j -= gap;
@@ -143,7 +143,7 @@ namespace std::slice {
     }
 
     // Shell sort; the last pass is an insertion sort that establishes the order.
-    void sort(i64[] values)
+    void sort<T>(T[] values)
         ensures(forall(i in 0..values.len: forall(j in i..values.len: values[i] <= values[j])))
     {
         i64 gap = values.len / 2;
@@ -163,7 +163,7 @@ namespace std::slice {
                 invariant(forall(p in 0..i + 1: forall(q in p..i + 1: q != j ==> values[p] <= values[q])))
                 decreases(j)
             {
-                i64 held = values[j];
+                T held = values[j];
                 values[j] = values[j - 1];
                 values[j - 1] = held;
                 j--;
@@ -172,7 +172,7 @@ namespace std::slice {
     }
 
     // First position whose element is not below 'wanted'.
-    i64 lower_bound(const i64[] sorted, i64 wanted)
+    i64 lower_bound<T>(const T[] sorted, T wanted)
         requires(forall(i in 0..sorted.len: forall(j in i..sorted.len: sorted[i] <= sorted[j])))
         ensures(0 <= result && result <= sorted.len)
         ensures(forall(i in 0..result: sorted[i] < wanted))
@@ -196,7 +196,7 @@ namespace std::slice {
         return low;
     }
 
-    i64 binary_search(const i64[] sorted, i64 wanted)
+    i64 binary_search<T>(const T[] sorted, T wanted)
         requires(forall(i in 0..sorted.len: forall(j in i..sorted.len: sorted[i] <= sorted[j])))
         ensures(-1 <= result && result < sorted.len)
         ensures(result >= 0 ==> sorted[result] == wanted)

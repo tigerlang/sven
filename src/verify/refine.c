@@ -66,6 +66,10 @@ static void collect_leaves(Expr *e, Vec *out) {
 
 bool prove(Verifier *v, Term goal, Loc loc, const char *category, Expr *context, const char *format, ...) {
     if (v->spec) return true;
+    if (v->assuming || (v->silent && diag_suppressed != v->suppressed_before)) {
+        state_assume(v->st, goal);
+        return true;
+    }
     Vec leaves = {0};
     collect_leaves(context, &leaves);
     Term probes[8];
@@ -88,7 +92,7 @@ bool prove(Verifier *v, Term goal, Loc loc, const char *category, Expr *context,
         va_end(args);
         diag_error(loc, category, "%s", message);
         bool first = true;
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < count && !diag_muted; i++) {
             if (!values[i]) continue;
             fprintf(stderr, "%s%s = %s", first ? "      counterexample: " : ", ", names[i], values[i]);
             first = false;

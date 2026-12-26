@@ -1,11 +1,12 @@
 #include "ast.h"
-#include "lexer.h"
 
 #include <setjmp.h>
 
 typedef struct {
     Token *tokens;
-    int pos;
+    int pos, start;
+    bool half;
+    Vec generics;
     Module *module;
     jmp_buf recover;
 } Parser;
@@ -54,12 +55,73 @@ static char *path(Parser *p, const char *separator) {
     return out;
 }
 
-static bool is_primitive(Token *tok) {
+static bool is_primitive(const Token *tok) {
     static const char *const names[] = {"void", "bool", "str", "f64", "i8", "i16", "i32", "i64",
                                         "u8", "u16", "u32", "u64"};
     for (size_t i = 0; i < sizeof names / sizeof *names; i++)
         if (tok->kind == TOK_KEYWORD && !strcmp(tok->text, names[i])) return true;
     return false;
+}
+
+static int skip_angles(const Token *t, int i) {
+    static const char *const allowed[] = {"own", "const", "::", ",", "[", "]", "*", "?"};
+    int depth = 0;
+    for (;; i++) {
+        const char *text = t[i].kind == TOK_PUNCT || t[i].kind == TOK_KEYWORD ? t[i].text : "";
+        if (!strcmp(text, "<")) depth++;
+        else if (!strcmp(text, ">")) depth--;
+        else if (!strcmp(text, ">>")) depth -= 2;
+        else {
+            bool ok = t[i].kind == TOK_IDENT || t[i].kind == TOK_INT || is_primitive(&t[i]);
+            for (size_t j = 0; j < sizeof allowed / sizeof *allowed; j++) ok |= !strcmp(text, allowed[j]);
+            if (!ok) return -1;
+        }
+        if (depth <= 0) return depth ? -1 : i + 1;
+    }
+}
+
+static TypeExpr *parse_type(Parser *p);
+
+static void close_angle(Parser *p) {
+    if (!is(p, ">>")) {
+        expect(p, ">");
+    } else if (p->half) {
+        p->half = false;
+        advance(p);
+    } else {
+        p->half = true;
+    }
+}
+
+static void parse_type_args(Parser *p, Vec *out) {
+    if (!accept(p, "<")) return;
+    do vec_push(out, parse_type(p));
+    while (accept(p, ","));
+    close_angle(p);
+}
+
+static char *qualified(Parser *p, Vec *targs) {
+    char *name = path(p, "::");
+    if (!is(p, "<")) return name;
+    int end = skip_angles(p->tokens, p->pos);
+    if (end < 0 || (strcmp(p->tokens[end].text, "(") && strcmp(p->tokens[end].text, "{") &&
+                    strcmp(p->tokens[end].text, "::")))
+        return name;
+    parse_type_args(p, targs);
+    if (accept(p, "::")) name = str_format("%s::%s", name, ident(p));
+    return name;
+}
+
+static void parse_generics(Parser *p) {
+    if (!accept(p, "<")) return;
+    do {
+        Loc loc = peek(p)->loc;
+        char *name = ident(p);
+        for (int i = 0; i < p->generics.len; i++)
+            if (!strcmp(p->generics.items[i], name)) diag_error(loc, "name", "duplicate type parameter '%s'", name);
+        vec_push(&p->generics, name);
+    } while (accept(p, ","));
+    close_angle(p);
 }
 
 static char *base_type_name(Parser *p) {
@@ -73,6 +135,7 @@ static TypeExpr *parse_type(Parser *p) {
     type->is_const = accept(p, "const");
     type->is_own = accept(p, "own");
     type->name = base_type_name(p);
+    parse_type_args(p, &type->args);
     while (accept(p, "[")) {
         if (type->ndims == 4) syntax_error(p, "at most 4 array dimensions");
         type->dims[type->ndims++] = is(p, "]") ? NULL : parse_expr(p);
@@ -95,6 +158,7 @@ static bool looks_like_decl(Parser *p) {
     int i = p->pos;
     if (t[i].kind != TOK_IDENT) return false;
     for (i++; !strcmp(t[i].text, "::") && t[i + 1].kind == TOK_IDENT; i += 2) {}
+    if (!strcmp(t[i].text, "<") && (i = skip_angles(t, i)) < 0) return false;
     while (!strcmp(t[i].text, "[")) {
         int depth = 0;
         do {
@@ -155,9 +219,11 @@ static Expr *parse_new(Parser *p, Loc loc) {
     TypeExpr *type = xalloc(sizeof *type);
     type->loc = peek(p)->loc;
     type->name = base_type_name(p);
+    parse_type_args(p, &type->args);
     e->texpr = type;
     if (is(p, "{")) {
         e->lhs = parse_struct_body(p, type->name, type->loc);
+        e->lhs->targs = type->args;
         return e;
     }
     while (accept(p, "[")) {
@@ -253,10 +319,16 @@ static Expr *parse_primary(Parser *p) {
         return e;
     }
     if (tok->kind != TOK_IDENT) syntax_error(p, "expression");
-    char *name = path(p, "::");
-    if (is(p, "{")) return parse_struct_body(p, name, loc);
+    Vec targs = {0};
+    char *name = qualified(p, &targs);
+    if (is(p, "{")) {
+        e = parse_struct_body(p, name, loc);
+        e->targs = targs;
+        return e;
+    }
     e = new_expr(EX_NAME, loc);
     e->name = name;
+    e->targs = targs;
     if (accept(p, "(")) {
         e->kind = EX_CALL;
         parse_list(p, &e->args, ")");
@@ -419,8 +491,8 @@ static Stmt *parse_match(Parser *p, Loc loc) {
             advance(p);
             arm->wildcard = true;
         } else if (peek(p)->kind == TOK_IDENT) {
-            char *name = path(p, "::");
             arm->pattern = new_expr(EX_NAME, arm->loc);
+            char *name = qualified(p, &arm->pattern->targs);
             arm->pattern->name = name;
             if (accept(p, "(")) {
                 while (!accept(p, ")")) {
@@ -593,6 +665,7 @@ static StructDecl *parse_struct(Parser *p, Loc loc) {
     StructDecl *sd = xalloc(sizeof *sd);
     sd->loc = loc;
     sd->name = ident(p);
+    parse_generics(p);
     expect(p, "{");
     while (!accept(p, "}")) {
         if (accept(p, "invariant")) {
@@ -630,6 +703,7 @@ static EnumDecl *parse_enum(Parser *p, Loc loc) {
     EnumDecl *ed = xalloc(sizeof *ed);
     ed->loc = loc;
     ed->name = ident(p);
+    parse_generics(p);
     expect(p, "{");
     while (!accept(p, "}")) {
         Variant *variant = xalloc(sizeof *variant);
@@ -669,12 +743,16 @@ static void add_decl(Parser *p, DeclKind kind, char *ns, char *name, Loc loc, vo
     decl->node = node;
     decl->module = p->module;
     decl->is_private = is_private;
+    decl->generics = p->generics;
+    decl->start = p->start;
     vec_push(&p->module->decls, decl);
     if (out) *out = decl;
 }
 
 static void parse_item(Parser *p, char *ns) {
     Loc loc = peek(p)->loc;
+    p->start = p->pos;
+    p->generics = (Vec){0};
     bool is_pub = accept(p, "pub");
     if (accept(p, "import")) {
         Import *import = xalloc(sizeof *import);
@@ -720,6 +798,7 @@ static void parse_item(Parser *p, char *ns) {
     } else if (accept(p, "predicate")) {
         Loc name_loc = peek(p)->loc;
         char *name = ident(p);
+        parse_generics(p);
         Func *func = parse_func_tail(p, NULL, name, name_loc);
         func->is_predicate = true;
         expect(p, "{");
@@ -740,6 +819,7 @@ static void parse_item(Parser *p, char *ns) {
         TypeExpr *ret = parse_type(p);
         Loc name_loc = peek(p)->loc;
         char *name = ident(p);
+        parse_generics(p);
         Func *func = parse_func_tail(p, ret, name, name_loc);
         func->is_extern = is_extern;
         parse_contracts(p, func);
@@ -749,10 +829,24 @@ static void parse_item(Parser *p, char *ns) {
     }
 }
 
+Decl *parse_again(const Decl *decl) {
+    Module *module = decl->module;
+    Parser *p = xalloc(sizeof *p);
+    p->module = module;
+    p->tokens = module->tokens;
+    p->pos = decl->start;
+    Vec decls = module->decls;
+    module->decls = (Vec){0};
+    parse_item(p, decl->ns);
+    Decl *fresh = module->decls.items[0];
+    module->decls = decls;
+    return fresh;
+}
+
 void parse_module(Module *module) {
     Parser *p = xalloc(sizeof *p);
     p->module = module;
-    p->tokens = lex(&module->source);
+    p->tokens = module->tokens = lex(&module->source);
     if (setjmp(p->recover)) return;
     while (peek(p)->kind != TOK_EOF) parse_item(p, "");
 }

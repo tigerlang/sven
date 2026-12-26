@@ -1,0 +1,8 @@
+// error: in instantiation of 'add<bool>'
+T add<T>(T lhs, T rhs) {
+    return lhs + rhs;
+}
+
+void main() {
+    bool sum = add(true, false);
+}

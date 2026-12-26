@@ -1,0 +1,8 @@
+// error: integer overflow
+T twice<T>(T value) {
+    return value + value;
+}
+
+void main() {
+    i32 doubled = twice(1);
+}

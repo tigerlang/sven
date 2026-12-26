@@ -24,6 +24,7 @@ Term term_neg(Term value);
 Term term_ite(Term cond, Term then_value, Term else_value);
 bool solver_prove(Term *facts, int count, Term goal, Term *probes, int nprobes, char **values);
 bool solver_quick(Term *facts, int count, Term goal);
+int solver_decide(Term *facts, int count, Term goal);
 
 #define t_add(a, b) term_op(CVC5_KIND_ADD, a, b)
 #define t_sub(a, b) term_op(CVC5_KIND_SUB, a, b)
@@ -43,6 +44,7 @@ bool solver_quick(Term *facts, int count, Term goal);
 
 typedef struct Content Content;
 typedef struct Verifier Verifier;
+typedef struct Inference Inference;
 typedef struct SVal SVal;
 
 typedef enum { SV_SCALAR, SV_STRUCT, SV_ENUM, SV_VIEW, SV_PTR } SKind;
@@ -106,6 +108,14 @@ typedef struct Loop {
     int nframe;
 } Loop;
 
+typedef struct {
+    Stmt *stmt;
+    Vec paths;
+    Term lo, hi;
+    Chunk **frame;
+    int nframe;
+} LoopShape;
+
 struct Verifier {
     Func *func;
     State *st;
@@ -120,6 +130,8 @@ struct Verifier {
     Vec scope;
     Loop *loop;
     int spec;
+    bool silent, assuming, infer, vacuous;
+    int suppressed_before;
     Loc loc;
     int refinement_proofs, separation_proofs;
 };
@@ -183,6 +195,11 @@ void consume_all(Verifier *v, const Vec *assertions, Loc loc, const char *what);
 void fold_predicate(Verifier *v, Expr *instance, bool unfold);
 void check_predicate(Verifier *v, Func *pred);
 void check_no_chunks(Verifier *v, Loc loc, const char *when);
+
+Term loop_head(Verifier *v, const LoopShape *shape);
+void loop_body(Verifier *v, const LoopShape *shape, Loop *loop, Term cond);
+const Inference *infer_loop(Verifier *v, const LoopShape *shape);
+void assume_inferred(Verifier *v, const Inference *inf);
 
 bool verify_program(Program *program, int *refinement_proofs, int *separation_proofs);
 

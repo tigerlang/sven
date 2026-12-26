@@ -1,7 +1,7 @@
 #ifndef SVEN_AST_H
 #define SVEN_AST_H
 
-#include "common.h"
+#include "lexer.h"
 
 typedef struct Type Type;
 typedef struct Expr Expr;
@@ -12,6 +12,7 @@ typedef struct StructDecl StructDecl;
 typedef struct EnumDecl EnumDecl;
 typedef struct Variant Variant;
 typedef struct Module Module;
+typedef struct Decl Decl;
 
 typedef enum {
     TY_VOID, TY_BOOL, TY_INT, TY_F64, TY_STR, TY_NULL, TY_STRUCT, TY_ENUM,
@@ -42,6 +43,7 @@ typedef struct {
     bool is_const, is_own, star, star_null, amp, amp_null;
     int ndims;
     Expr *dims[4];
+    Vec args;
 } TypeExpr;
 
 struct Var {
@@ -77,6 +79,7 @@ struct Expr {
     Expr *lhs, *rhs, *third;
     Vec args;
     Vec names;
+    Vec targs;
     char *name;
     uint64_t int_value;
     double float_value;
@@ -86,7 +89,7 @@ struct Expr {
     Variant *variant;
     TypeExpr *texpr;
     int index;
-    bool is_move, newline, is_char;
+    bool is_move, newline, is_char, checked;
 };
 
 typedef enum {
@@ -135,6 +138,8 @@ struct StructDecl {
     Type *type;
     int state;
     void *llvm;
+    Decl *decl;
+    const char *note;
 };
 
 struct Variant {
@@ -156,6 +161,7 @@ struct EnumDecl {
     Type *type;
     int state;
     void *llvm;
+    Decl *decl;
 };
 
 struct Func {
@@ -177,11 +183,12 @@ struct Func {
     Expr *assertion, *decreases;
     Vec calls;
     int component;
+    const char *note;
 };
 
 typedef enum { DECL_FUNC, DECL_STRUCT, DECL_ENUM, DECL_ALIAS, DECL_CONST } DeclKind;
 
-typedef struct {
+struct Decl {
     DeclKind kind;
     char *name;
     char *full_name;
@@ -196,7 +203,12 @@ typedef struct {
     Type *type;
     int64_t const_value;
     int state;
-} Decl;
+    Vec generics, instances;
+    Decl *origin;
+    Type **type_args;
+    int start, phase, depth;
+    const char *note;
+};
 
 typedef struct {
     char *path;
@@ -212,6 +224,7 @@ struct Module {
     Vec usings;
     Vec decls;
     Vec granted;
+    Token *tokens;
 };
 
 typedef struct {
@@ -220,9 +233,11 @@ typedef struct {
     Vec funcs;
     Vec structs;
     Vec enums;
+    int phase;
 } Program;
 
 void parse_module(Module *module);
+Decl *parse_again(const Decl *decl);
 bool check_program(Program *program);
 bool type_is_linear(Type *type);
 bool type_is_aggregate(Type *type);

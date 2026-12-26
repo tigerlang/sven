@@ -854,76 +854,91 @@ static const char *var_name(Verifier *v, int id) {
     return "value";
 }
 
-static void exec_loop(Verifier *v, Stmt *s) {
-    bool counted = s->kind == ST_FOR;
-    int scope_mark = v->scope.len;
-    Term lo = NULL, hi = NULL, counter = NULL;
-    if (counted) {
-        lo = eval(v, s->expr)->term;
-        hi = eval(v, s->upper)->term;
-        v->st->vars[s->var->id] = sv_scalar(s->var->type, lo);
-        vec_push(&v->scope, s->var);
-    }
-    consume_all(v, &s->invariants, (Loc){0}, "loop invariant may not hold on entry");
-    int nframe = v->st->nchunks;
-    Chunk **frame = xalloc(sizeof *frame * (nframe + 1));
-    if (nframe) memcpy(frame, v->st->chunks, sizeof *frame * nframe);
-
-    Vec paths = {0};
-    if (!counted) collect_expr(s->expr, &paths);
-    collect_stmt(s->then_branch, &paths);
-    for (int i = 0; i < paths.len; i++) {
-        Place *path = paths.items[i];
+Term loop_head(Verifier *v, const LoopShape *shape) {
+    Stmt *s = shape->stmt;
+    for (int i = 0; i < shape->paths.len; i++) {
+        Place *path = shape->paths.items[i];
         if (v->st->vars[path->var]) check_invariants(v, v->st->vars[path->var], NULL, s->loc, NULL);
     }
-    for (int i = 0; i < paths.len; i++) {
-        Place *path = paths.items[i];
+    for (int i = 0; i < shape->paths.len; i++) {
+        Place *path = shape->paths.items[i];
         SVal *value = havoc_path(v, v->st->vars[path->var], path, 0);
         v->st->vars[path->var] = value;
         shake_ranks(v, path);
     }
-    for (int i = 0; i < paths.len; i++) {
-        Place *path = paths.items[i];
+    for (int i = 0; i < shape->paths.len; i++) {
+        Place *path = shape->paths.items[i];
         if (v->st->vars[path->var]) assume_invariants(v, v->st->vars[path->var], NULL);
     }
-    if (counted) {
+    Term counter = NULL;
+    if (s->kind == ST_FOR) {
         SVal *value = sv_fresh(v, s->var->type, s->var->name);
         counter = value->term;
         v->st->vars[s->var->id] = value;
-        state_assume(v->st, t_and(t_le(lo, counter), t_le(counter, term_ite(t_le(lo, hi), hi, lo))));
+        Term end = term_ite(t_le(shape->lo, shape->hi), shape->hi, shape->lo);
+        state_assume(v->st, t_and(t_le(shape->lo, counter), t_le(counter, end)));
     }
     v->st->nchunks = 0;
     produce_all(v, &s->invariants);
+    return counter ? t_lt(counter, shape->hi) : eval(v, s->expr)->term;
+}
 
-    Term cond = counted ? t_lt(counter, hi) : eval(v, s->expr)->term;
+void loop_body(Verifier *v, const LoopShape *shape, Loop *loop, Term cond) {
+    Stmt *s = shape->stmt;
+    int mark = v->st->nfacts;
+    Term counter = s->kind == ST_FOR ? v->st->vars[s->var->id]->term : NULL;
+    state_assume(v->st, cond);
+    v->loop = loop;
+    exec(v, s->then_branch);
+    v->loop = loop->parent;
+    vec_push(&loop->continues, v->st);
+    v->st = state_merge(v, (State **)loop->continues.items, loop->continues.len, mark, NULL, NULL, s->loc);
+    if (counter && !v->st->dead) v->st->vars[s->var->id] = sv_scalar(s->var->type, t_add(counter, term_int(1)));
+}
+
+static void exec_loop(Verifier *v, Stmt *s) {
+    bool counted = s->kind == ST_FOR;
+    int scope_mark = v->scope.len;
+    LoopShape shape = {.stmt = s};
+    if (counted) {
+        shape.lo = eval(v, s->expr)->term;
+        shape.hi = eval(v, s->upper)->term;
+        v->st->vars[s->var->id] = sv_scalar(s->var->type, shape.lo);
+        vec_push(&v->scope, s->var);
+    }
+    consume_all(v, &s->invariants, (Loc){0}, "loop invariant may not hold on entry");
+    shape.nframe = v->st->nchunks;
+    shape.frame = xalloc(sizeof *shape.frame * (shape.nframe + 1));
+    if (shape.nframe) memcpy(shape.frame, v->st->chunks, sizeof *shape.frame * shape.nframe);
+    if (!counted) collect_expr(s->expr, &shape.paths);
+    collect_stmt(s->then_branch, &shape.paths);
+
+    const Inference *inferred = v->infer ? infer_loop(v, &shape) : NULL;
+    Term cond = loop_head(v, &shape);
+    if (inferred) assume_inferred(v, inferred);
     State *head = state_clone(v->st), *exit_state = state_clone(v->st);
     int mark = v->st->nfacts;
     state_assume(exit_state, term_not(cond));
-    state_assume(v->st, cond);
     Term variant = NULL;
     if (s->decreases) {
+        state_assume(v->st, cond);
         variant = measure(v, s->decreases);
         prove(v, t_ge(variant, term_int(0)), s->decreases->loc, "refinement", s->decreases,
               "loop variant may be negative");
     }
-    Loop loop = {.parent = v->loop, .scope_mark = v->scope.len, .frame = frame, .nframe = nframe};
-    v->loop = &loop;
-    exec(v, s->then_branch);
-    v->loop = loop.parent;
-    vec_push(&loop.continues, v->st);
-    v->st = state_merge(v, (State **)loop.continues.items, loop.continues.len, mark, NULL, NULL, s->loc);
+    Loop loop = {.parent = v->loop, .scope_mark = v->scope.len, .frame = shape.frame, .nframe = shape.nframe};
+    loop_body(v, &shape, &loop, cond);
 
     if (!v->st->dead) {
         v->loc = s->loc;
-        if (counted) v->st->vars[s->var->id] = sv_scalar(s->var->type, t_add(counter, term_int(1)));
         Term next = variant ? measure(v, s->decreases) : NULL;
         consume_all(v, &s->invariants, (Loc){0}, "loop invariant may not be preserved by the loop body");
         check_no_chunks(v, s->loc, "at the end of the loop body");
         if (variant)
             prove(v, t_lt(next, variant), s->decreases->loc, "refinement", s->decreases,
                   "loop variant may not decrease");
-        for (int i = 0; i < paths.len; i++) {
-            int var = ((Place *)paths.items[i])->var;
+        for (int i = 0; i < shape.paths.len; i++) {
+            int var = ((Place *)shape.paths.items[i])->var;
             if (!head->vars[var]) continue;
             check_shape(v, head, head->vars[var], v->st->vars[var], var_name(v, var));
             check_invariants(v, v->st->vars[var], NULL, s->loc, NULL);
@@ -1086,7 +1101,7 @@ static State *new_state(int nvars) {
     return st;
 }
 
-static void verify_function(Verifier *v, Func *func) {
+static void run_function(Verifier *v, Func *func) {
     v->st = new_state(func->nvars);
     v->func = func;
     v->scope = (Vec){0};
@@ -1100,8 +1115,7 @@ static void verify_function(Verifier *v, Func *func) {
         vec_push(&v->scope, param);
     }
     produce_all(v, &func->preconds);
-    if (solver_quick(v->st->facts, v->st->nfacts, term_bool(false)))
-        diag_warning(func->loc, "precondition of '%s' is contradictory", func->name);
+    v->vacuous = solver_quick(v->st->facts, v->st->nfacts, term_bool(false));
     unfold_olds(v, func);
     v->old = state_clone(v->st);
     v->measure = func->decreases ? measure(v, func->decreases) : NULL;
@@ -1112,6 +1126,40 @@ static void verify_function(Verifier *v, Func *func) {
         prove(v, term_bool(false), func->loc, "refinement", NULL,
               "function '%s' may finish without returning a value", func->name);
     else check_exit(v, NULL, func->loc);
+}
+
+static bool has_loop(const Stmt *s) {
+    if (!s) return false;
+    if (s->kind == ST_WHILE || s->kind == ST_FOR) return true;
+    for (int i = 0; i < s->body.len; i++)
+        if (has_loop(s->body.items[i])) return true;
+    for (int i = 0; i < s->arms.len; i++)
+        if (has_loop(((Arm *)s->arms.items[i])->body)) return true;
+    return has_loop(s->then_branch) || has_loop(s->else_branch);
+}
+
+static bool proves_as_written(Verifier *v, Func *func) {
+    int refinement = v->refinement_proofs, separation = v->separation_proofs;
+    v->silent = true;
+    v->suppressed_before = diag_suppressed;
+    diag_muted++;
+    run_function(v, func);
+    diag_muted--;
+    v->silent = false;
+    if (diag_suppressed == v->suppressed_before) return true;
+    v->refinement_proofs = refinement;
+    v->separation_proofs = separation;
+    return false;
+}
+
+static void verify_function(Verifier *v, Func *func) {
+    bool loops = has_loop(func->body);
+    if (!loops || !proves_as_written(v, func)) {
+        v->infer = loops;
+        run_function(v, func);
+        v->infer = false;
+    }
+    if (v->vacuous) diag_warning(func->loc, "precondition of '%s' is contradictory", func->name);
 }
 
 static void check_contract(Verifier *v, Func *func) {
@@ -1139,8 +1187,10 @@ bool verify_program(Program *program, int *refinement_proofs, int *separation_pr
     Verifier v = {0};
     for (int i = 0; i < program->structs.len; i++) {
         StructDecl *sd = program->structs.items[i];
+        diag_note = sd->note;
         if (sd->invariants.len) check_satisfiable(&v, sd->type, sd->loc, "invariant of struct", sd->name);
     }
+    diag_note = NULL;
     for (int i = 0; i < program->decls.len; i++) {
         Decl *decl = program->decls.items[i];
         if (decl->kind == DECL_ALIAS && decl->type->refine)
@@ -1148,6 +1198,7 @@ bool verify_program(Program *program, int *refinement_proofs, int *separation_pr
     }
     for (int i = 0; i < program->funcs.len; i++) {
         Func *func = program->funcs.items[i];
+        diag_note = func->note;
         if (func->is_predicate) {
             v.st = new_state(0);
             v.func = func;
@@ -1155,6 +1206,7 @@ bool verify_program(Program *program, int *refinement_proofs, int *separation_pr
         } else if (func->is_extern) check_contract(&v, func);
         else verify_function(&v, func);
     }
+    diag_note = NULL;
     *refinement_proofs = v.refinement_proofs;
     *separation_proofs = v.separation_proofs;
     return !diag_errors;

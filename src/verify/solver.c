@@ -71,11 +71,15 @@ static char *render_value(Term value) {
     return str_format("%s", text);
 }
 
-bool solver_prove(Term *facts, int count, Term goal, Term *probes, int nprobes, char **values) {
+static Cvc5Result check(Term *facts, int count, Term goal) {
     cvc5_push(solver, 1);
     for (int i = 0; i < count; i++) cvc5_assert_formula(solver, facts[i]);
     cvc5_assert_formula(solver, term_not(goal));
-    Cvc5Result result = cvc5_check_sat(solver);
+    return cvc5_check_sat(solver);
+}
+
+bool solver_prove(Term *facts, int count, Term goal, Term *probes, int nprobes, char **values) {
+    Cvc5Result result = check(facts, count, goal);
     bool proven = cvc5_result_is_unsat(result);
     if (!proven && cvc5_result_is_sat(result))
         for (int i = 0; i < nprobes; i++) values[i] = render_value(cvc5_get_value(solver, probes[i]));
@@ -83,9 +87,13 @@ bool solver_prove(Term *facts, int count, Term goal, Term *probes, int nprobes, 
     return proven;
 }
 
-bool solver_quick(Term *facts, int count, Term goal) {
+int solver_decide(Term *facts, int count, Term goal) {
     cvc5_set_option(solver, "tlimit-per", "500");
-    bool proven = solver_prove(facts, count, goal, NULL, 0, NULL);
+    Cvc5Result result = check(facts, count, goal);
+    int verdict = cvc5_result_is_unsat(result) ? 1 : cvc5_result_is_sat(result) ? 0 : -1;
+    cvc5_pop(solver, 1);
     cvc5_set_option(solver, "tlimit-per", "8000");
-    return proven;
+    return verdict;
 }
+
+bool solver_quick(Term *facts, int count, Term goal) { return solver_decide(facts, count, goal) > 0; }

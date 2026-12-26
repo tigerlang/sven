@@ -1,4 +1,4 @@
-# Sven 0.1.0
+# Sven 0.1.1
 
 A compiled language with C++-like syntax where safety is proven before the program is built.
 
@@ -107,6 +107,45 @@ void main() {
 
 Functions are checked one at a time: a caller knows only what `ensures` says.
 
+## Generics
+
+Structs, enums, functions and predicates take type parameters. Type arguments are inferred from the values and the
+expected type, or written out. Methods use the parameters of their struct.
+
+```cpp
+struct Pair<K, V> { K key; V value; }
+enum Option<T> { Some(T value), None }
+
+T max<T>(T lhs, T rhs)
+    ensures(result >= lhs && result >= rhs)
+{
+    return lhs > rhs ? lhs : rhs;
+}
+
+Pair<i32, bool> pair = Pair{7, true};
+Option<i64> empty = Option::None;
+i64 larger = max<i64>(3, 10);
+```
+
+Each set of type arguments is compiled, type checked and proven on its own, so `max<bool>` is rejected at `>` with a
+note naming the place that asked for it. A generic that is never used is only parsed.
+
+## Loop invariants
+
+Counters and sums need no `invariant`. When a function with loops does not verify as written, bounds are derived for
+the integers its loops change: how far they move per iteration, their limit from a `while` condition and the closed
+form of sums over the counter. Only facts proven to be preserved by the loop are used.
+
+```cpp
+i32 sum = 0;
+for (i32 i in 0..10) {
+    sum += i;
+}
+assert(sum == 45);
+```
+
+Facts about array contents, heap structures and termination (`decreases`) are still written by hand.
+
 ## Quantifiers
 
 `forall(i in lo..hi: condition)` and `exists(i in lo..hi: condition)` are allowed in every specification.
@@ -181,8 +220,10 @@ Contradictory preconditions, predicates, struct invariants and type refinements 
 
 ## Slices
 
-`std.slice` works on `i64[]`: `fill`, `copy`, `reverse_copy`, `equals`, `index_of`, `min_index`, `max_index`,
-`sum`, `is_sorted`, `sort`, `lower_bound`, `binary_search`. `sort` guarantees order; that the result is a
+`std.slice` is generic over the element type: `fill`, `copy`, `reverse_copy`, `equals`, `index_of`, `min_index`,
+`max_index`, `is_sorted`, `sort`, `lower_bound`, `binary_search`. Each function is checked for the element type it
+is used with, so `equals` works for `bool[]` and `sort` needs an order (`i64[]`, `i32[]`, ...). `sum` stays
+`i64[]`-only because its overflow contract is written for `i64`. `sort` guarantees order; that the result is a
 permutation of the input is not part of its contract.
 
 ```cpp

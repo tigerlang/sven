@@ -1,0 +1,119 @@
+import std.io;
+
+struct Pair<K, V> { K key; V value; }
+
+enum Option<T> { Some(T value), None }
+
+struct Stack<T> {
+    T[8] items;
+    i64 size;
+    invariant(0 <= size && size <= 8);
+
+    static Stack<T> create(T empty) ensures(result.size == 0) {
+        return Stack{[empty; 8], 0};
+    }
+
+    bool push(T item)
+        ensures(result == (old(size) < 8))
+    {
+        if (size == 8) {
+            return false;
+        }
+        items[size] = item;
+        size += 1;
+        return true;
+    }
+
+    Option<T> pop() {
+        if (size == 0) {
+            return Option::None;
+        }
+        size -= 1;
+        return Option::Some(items[size]);
+    }
+}
+
+struct Node<T> { T value; own Node<T>*? next; }
+
+T max<T>(T lhs, T rhs)
+    ensures(result >= lhs && result >= rhs)
+    ensures(result == lhs || result == rhs)
+{
+    return lhs > rhs ? lhs : rhs;
+}
+
+void swap<T>(T& lhs, T& rhs)
+    ensures(lhs == old(rhs) && rhs == old(lhs))
+{
+    T temp = lhs;
+    lhs = rhs;
+    rhs = temp;
+}
+
+T or_else<T>(Option<T> option, T fallback) {
+    match (option) {
+        Option::Some(value) => return value;
+        Option::None => return fallback;
+    }
+}
+
+void destroy<T>(own Node<T>*? head) {
+    own Node<T>*? current = head;
+    while (current != null)
+        decreases(current)
+    {
+        own Node<T>*? next = take(current.next);
+        delete current;
+        current = next;
+    }
+}
+
+T first<T>(const T[] values) requires(values.len > 0) ensures(result == values[0]) {
+    return values[0];
+}
+
+type Percent = i32 where self >= 0 && self <= 100;
+
+struct Cell<T> { T value; }
+predicate holds<T>(Cell<T>* cell, T value) {
+    acc(cell) && cell.value == value
+}
+
+void main() {
+    Stack<i32> stack = Stack::create(0);
+    stack.push(4);
+    stack.push(9);
+    println(or_else(stack.pop(), -1));
+    Stack<bool> flags = Stack<bool>::create(false);
+    flags.push(true);
+    println(or_else(flags.pop(), false));
+
+    i64 left = 3;
+    i64 right = max(left, 10);
+    swap(left, right);
+    println(left, " ", right);
+
+    Pair<i32, bool> pair = Pair{7, true};
+    Pair<Pair<i32, bool>, Option<i64>> nested = Pair{pair, Option::Some(5)};
+    auto inferred = Pair{'x' as i32, 2.5};
+    println(nested.key.key, " ", or_else(nested.value, 0), " ", inferred.value);
+
+    own Node<i64>*? list = new Node<i64>{1, null};
+    list = new Node{2, list};
+    destroy(list);
+
+    Percent[3] shares = [10, 20, 30];
+    Percent head = first(shares);
+    Percent top = max(head, shares[2]);
+    println(top);
+
+    Option<Percent> none = Option<Percent>::None;
+    println(none is Option::None);
+
+    Cell<i64>* cell = new Cell<i64>{41};
+    fold holds(cell, 41);
+    unfold holds<i64>(cell, 41);
+    cell.value += 1;
+    println(cell.value);
+    delete cell;
+}
