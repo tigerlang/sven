@@ -7,7 +7,19 @@
 
 typedef Cvc5Term Term;
 
+typedef enum { SOLVER_UNSAT, SOLVER_SAT, SOLVER_UNKNOWN } SolverStatus;
+
 void solver_init(void);
+void solver_emit_file(const char *path);
+bool solver_emitting(void);
+SolverStatus solver_check(Term *facts, int count, Term goal, Term *probes, int nprobes, char **values,
+                          const char **reason);
+bool solver_entails(Term *facts, int count, Term goal);
+bool solver_quick(Term *facts, int count, Term goal);
+int solver_decide(Term *facts, int count, Term goal);
+void solver_dump(Term *facts, int count, Term goal, const char *label);
+char *term_text(Term term);
+char *expr_text(const Expr *e);
 Term term_int(int64_t value);
 Term term_number(const char *digits);
 Term term_bool(bool value);
@@ -22,9 +34,6 @@ Term term_op(Cvc5Kind kind, Term lhs, Term rhs);
 Term term_not(Term value);
 Term term_neg(Term value);
 Term term_ite(Term cond, Term then_value, Term else_value);
-bool solver_prove(Term *facts, int count, Term goal, Term *probes, int nprobes, char **values);
-bool solver_quick(Term *facts, int count, Term goal);
-int solver_decide(Term *facts, int count, Term goal);
 
 #define t_add(a, b) term_op(CVC5_KIND_ADD, a, b)
 #define t_sub(a, b) term_op(CVC5_KIND_SUB, a, b)
@@ -46,6 +55,10 @@ typedef struct Content Content;
 typedef struct Verifier Verifier;
 typedef struct Inference Inference;
 typedef struct SVal SVal;
+
+extern bool verify_explain;
+void verify_configure(bool explain, const char *smt_path);
+void explain_line(struct Verifier *v, int extra, const char *format, ...);
 
 typedef enum { SV_SCALAR, SV_STRUCT, SV_ENUM, SV_VIEW, SV_PTR } SKind;
 enum { HELD, MOVED, FREED };
@@ -131,7 +144,7 @@ struct Verifier {
     Loop *loop;
     int spec;
     bool silent, assuming, infer, vacuous;
-    int suppressed_before;
+    int suppressed_before, depth;
     Loc loc;
     int refinement_proofs, separation_proofs;
 };

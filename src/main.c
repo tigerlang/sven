@@ -13,6 +13,10 @@ static const char usage[] =
     "  compile <file.sven> [-o out] [--release] [--emit-llvm]\n"
     "  clean                              remove build outputs\n"
     "\n"
+    "proofs:\n"
+    "  --explain                          print the goal tree at asserts and branches\n"
+    "  --emit-smt <file>                  write each goal as an SMT-LIB2 query\n"
+    "\n"
     "dependencies:\n"
     "  install [user/repo[@tag]] [--allow fn,fn]\n"
     "  update [name] [--accept-new-signer]\n"
@@ -24,8 +28,8 @@ static const char usage[] =
     "  version, help\n";
 
 typedef struct {
-    const char *positional, *output, *allow, *sign;
-    bool release, emit_llvm, lib, offline, accept_new_signer;
+    const char *positional, *output, *allow, *sign, *smt;
+    bool release, emit_llvm, explain, lib, offline, accept_new_signer;
     char **rest;
 } Args;
 
@@ -33,10 +37,11 @@ static Args parse_args(int argc, char **argv) {
     Args args = {.rest = argv + argc};
     for (int i = 2; i < argc; i++) {
         const char *arg = argv[i];
-        const char **value = !strcmp(arg, "-o")        ? &args.output
-                             : !strcmp(arg, "--allow") ? &args.allow
-                             : !strcmp(arg, "--sign")  ? &args.sign
-                                                       : NULL;
+        const char **value = !strcmp(arg, "-o")          ? &args.output
+                             : !strcmp(arg, "--allow")   ? &args.allow
+                             : !strcmp(arg, "--sign")    ? &args.sign
+                             : !strcmp(arg, "--emit-smt") ? &args.smt
+                                                          : NULL;
         if (value) {
             if (++i == argc) fatal("'%s' needs a value", arg);
             *value = argv[i];
@@ -45,6 +50,7 @@ static Args parse_args(int argc, char **argv) {
             break;
         } else if (!strcmp(arg, "--release")) args.release = true;
         else if (!strcmp(arg, "--emit-llvm")) args.emit_llvm = true;
+        else if (!strcmp(arg, "--explain")) args.explain = true;
         else if (!strcmp(arg, "--lib")) args.lib = true;
         else if (!strcmp(arg, "--offline")) args.offline = true;
         else if (!strcmp(arg, "--accept-new-signer")) args.accept_new_signer = true;
@@ -92,7 +98,8 @@ int main(int argc, char **argv) {
     }
     const char *command = argv[1];
     Args args = parse_args(argc, argv);
-    BuildOptions options = {.release = args.release, .emit_llvm = args.emit_llvm};
+    BuildOptions options = {.release = args.release, .emit_llvm = args.emit_llvm, .explain = args.explain,
+                            .smt = args.smt};
     if (!strcmp(command, "new")) command_new(args.positional, args.lib);
     else if (!strcmp(command, "build")) driver_build(options);
     else if (!strcmp(command, "run")) {
@@ -104,7 +111,7 @@ int main(int argc, char **argv) {
         child[0] = binary;
         memcpy(child + 1, args.rest, sizeof *child * extra);
         replace_process(binary, child);
-    } else if (!strcmp(command, "verify")) driver_verify(args.positional);
+    } else if (!strcmp(command, "verify")) driver_verify(args.positional, options);
     else if (!strcmp(command, "compile")) {
         if (!args.positional) fatal("usage: sven compile <file.sven> [-o out]");
         driver_compile(args.positional, args.output, options);

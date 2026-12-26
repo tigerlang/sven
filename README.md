@@ -1,4 +1,4 @@
-# Sven 0.1.1
+# Sven 0.1.2
 
 A compiled language with C++-like syntax where safety is proven before the program is built.
 
@@ -248,6 +248,10 @@ i64 position = binary_search(data, 4);
 | `sven tree` | dependency tree |
 | `sven audit` | files, tags, signatures, C access |
 | `sven package --sign key` | make release files for your library |
+
+`--explain` prints the proof goal tree under each assert and branch. A failed goal shows the solver model as a
+counterexample; an `unknown` result from the solver is an error, never a proof. `--emit-smt <file>` writes each goal
+as an SMT-LIB2 query with its assumptions and negated goal, ready for cvc5 or another solver.
 
 ## Libraries
 

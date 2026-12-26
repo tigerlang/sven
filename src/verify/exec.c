@@ -111,6 +111,10 @@ static const char *describe(const Expr *e) {
     return e->kind == EX_FIELD ? e->name : "value";
 }
 
+static char *at(Loc loc) {
+    return loc.source ? str_format("%s:%d:%d", loc.source->path, loc.line, loc.col) : str_format("-");
+}
+
 static void push_step(Place *place, Step step) {
     if (place->len == (int)(sizeof place->steps / sizeof *place->steps)) fatal("expression is nested too deeply");
     place->steps[place->len++] = step;
@@ -898,6 +902,10 @@ void loop_body(Verifier *v, const LoopShape *shape, Loop *loop, Term cond) {
 
 static void exec_loop(Verifier *v, Stmt *s) {
     bool counted = s->kind == ST_FOR;
+    if (counted)
+        explain_line(v, 0, "%s for (%s in %s..%s)", at(s->loc), s->var->name, expr_text(s->expr), expr_text(s->upper));
+    else explain_line(v, 0, "%s while (%s)", at(s->loc), expr_text(s->expr));
+    v->depth++;
     int scope_mark = v->scope.len;
     LoopShape shape = {.stmt = s};
     if (counted) {
@@ -948,10 +956,12 @@ static void exec_loop(Verifier *v, Stmt *s) {
     for (int i = 0; i < loop.breaks.len; i++) restore_frame(loop.breaks.items[i], &loop);
     v->st = state_merge(v, (State **)loop.breaks.items, loop.breaks.len, mark, NULL, NULL, s->loc);
     if (counted) leave_scope(v, scope_mark, s->loc);
+    v->depth--;
 }
 
 static void exec_match(Verifier *v, Stmt *s) {
     SVal *subject = eval(v, s->expr);
+    explain_line(v, 0, "%s match (%s)", at(s->loc), expr_text(s->expr));
     bool is_bool = s->expr->type->kind == TY_BOOL;
     State *base = v->st, **states = xalloc(sizeof *states * (s->arms.len + 1));
     int mark = base->nfacts;
@@ -971,7 +981,11 @@ static void exec_match(Verifier *v, Stmt *s) {
             v->st->vars[bind->id] = item ? as_type(item, bind->type) : sv_fresh(v, bind->type, bind->name);
             vec_push(&v->scope, bind);
         }
+        const char *name = arm->wildcard ? "_" : arm->variant ? arm->variant->name : arm->value ? "true" : "false";
+        explain_line(v, 1, "arm %s", name);
+        v->depth += 2;
         exec(v, arm->body);
+        v->depth -= 2;
         leave_scope(v, scope_mark, arm->loc);
         states[i] = v->st;
     }
@@ -1023,14 +1037,23 @@ static void exec(Verifier *v, Stmt *s) {
     }
     case ST_IF: {
         Term cond = eval(v, s->expr)->term;
+        explain_line(v, 0, "%s if (%s)", at(s->loc), expr_text(s->expr));
         int mark = v->st->nfacts;
         State *other = state_clone(v->st);
         state_assume(other, term_not(cond));
         state_assume(v->st, cond);
+        v->depth++;
+        explain_line(v, 0, "then");
+        v->depth++;
         exec(v, s->then_branch);
+        v->depth--;
         State *branches[2] = {v->st, other};
         v->st = other;
+        v->depth++;
+        explain_line(v, 0, "else");
+        v->depth++;
         if (s->else_branch) exec(v, s->else_branch);
+        v->depth -= 2;
         branches[1] = v->st;
         v->st = state_merge(v, branches, 2, mark, NULL, NULL, s->loc);
         break;
@@ -1108,6 +1131,9 @@ static void run_function(Verifier *v, Func *func) {
     v->loop = NULL;
     v->loc = func->loc;
     v->old = NULL;
+    v->depth = 0;
+    explain_line(v, 0, "function %s", func->name);
+    v->depth = 1;
     v->aliases = xalloc(sizeof *v->aliases * (func->nvars + 1));
     for (int i = 0; i < func->params.len; i++) {
         Var *param = func->params.items[i];
@@ -1154,10 +1180,17 @@ static bool proves_as_written(Verifier *v, Func *func) {
 
 static void verify_function(Verifier *v, Func *func) {
     bool loops = has_loop(func->body);
-    if (!loops || !proves_as_written(v, func)) {
-        v->infer = loops;
+    if (!loops) {
+        run_function(v, func);
+    } else if (!proves_as_written(v, func)) {
+        v->infer = true;
         run_function(v, func);
         v->infer = false;
+    } else if (verify_explain || solver_emitting()) {
+        int refinement = v->refinement_proofs, separation = v->separation_proofs;
+        run_function(v, func);
+        v->refinement_proofs = refinement;
+        v->separation_proofs = separation;
     }
     if (v->vacuous) diag_warning(func->loc, "precondition of '%s' is contradictory", func->name);
 }

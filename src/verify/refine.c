@@ -22,14 +22,62 @@ static Term in_range(Term value, Type *type) {
     return t_and(t_le(type_bound(type, false), value), t_le(value, type_bound(type, true)));
 }
 
-static char *expr_text(const Expr *e) {
+static const char *op_text(Op op) {
+    switch (op) {
+    case OP_ADD: return "+";
+    case OP_SUB: return "-";
+    case OP_MUL: return "*";
+    case OP_DIV: return "/";
+    case OP_REM: return "%";
+    case OP_WADD: return "+%";
+    case OP_WSUB: return "-%";
+    case OP_WMUL: return "*%";
+    case OP_SHL: return "<<";
+    case OP_SHR: return ">>";
+    case OP_AND: return "&";
+    case OP_OR: return "|";
+    case OP_XOR: return "^";
+    case OP_EQ: return "==";
+    case OP_NE: return "!=";
+    case OP_LT: return "<";
+    case OP_LE: return "<=";
+    case OP_GT: return ">";
+    case OP_GE: return ">=";
+    case OP_LAND: return "&&";
+    case OP_LOR: return "||";
+    case OP_IMPLIES: return "==>";
+    case OP_NEG: return "-";
+    case OP_NOT: return "!";
+    case OP_BNOT: return "~";
+    default: return "?";
+    }
+}
+
+char *expr_text(const Expr *e) {
+    if (!e) return str_format("value");
     switch (e->kind) {
     case EX_VAR: return str_format("%s", e->var->name);
     case EX_INT: return str_format("%lld", (long long)e->int_value);
-    case EX_DEREF: return expr_text(e->lhs);
+    case EX_BOOL: return str_format("%s", e->int_value ? "true" : "false");
+    case EX_NULL: return str_format("null");
+    case EX_STR: return str_format("string");
+    case EX_DEREF: return e->lhs->type->kind == TY_RAW ? str_format("raw") : str_format("*%s", expr_text(e->lhs));
+    case EX_ADDR: return str_format("&%s", expr_text(e->lhs));
     case EX_FIELD: return str_format("%s.%s", expr_text(e->lhs), e->name);
     case EX_LEN: return str_format("%s.len", expr_text(e->lhs));
     case EX_INDEX: return str_format("%s[%s]", expr_text(e->lhs), expr_text(e->rhs));
+    case EX_SLICE: return str_format("%s[%s..%s]", expr_text(e->lhs), e->rhs ? expr_text(e->rhs) : "",
+                                     e->third ? expr_text(e->third) : "");
+    case EX_BINARY: return str_format("%s %s %s", expr_text(e->lhs), op_text(e->op), expr_text(e->rhs));
+    case EX_UNARY: return str_format("%s%s", op_text(e->op), expr_text(e->lhs));
+    case EX_CAST: return expr_text(e->lhs);
+    case EX_TERNARY:
+        return str_format("%s ? %s : %s", expr_text(e->lhs), expr_text(e->rhs), expr_text(e->third));
+    case EX_OLD: return str_format("old(%s)", expr_text(e->lhs));
+    case EX_TAKE: return str_format("take(%s)", expr_text(e->args.items[0]));
+    case EX_CALL: return str_format("%s(...)", e->func ? e->func->name : e->name ? e->name : "call");
+    case EX_METHOD: return str_format("%s.%s(...)", expr_text(e->lhs), e->name);
+    case EX_IS: return str_format("%s is %s", expr_text(e->lhs), e->variant ? e->variant->name : "variant");
     default: return str_format("_");
     }
 }
@@ -64,11 +112,63 @@ static void collect_leaves(Expr *e, Vec *out) {
     }
 }
 
+bool verify_explain;
+
+void verify_configure(bool explain, const char *smt_path) {
+    verify_explain = explain;
+    solver_emit_file(smt_path);
+}
+
+static bool explain_active(const Verifier *v) {
+    return verify_explain && !v->silent && !diag_muted && !v->spec && !v->assuming;
+}
+
+static bool obligation_active(const Verifier *v) {
+    return !v->silent && !diag_muted && !v->spec && !v->assuming;
+}
+
+void explain_line(Verifier *v, int extra, const char *format, ...) {
+    if (!explain_active(v)) return;
+    for (int i = 0; i < 2 * (v->depth + extra); i++) putchar(' ');
+    va_list args;
+    va_start(args, format);
+    vprintf(format, args);
+    va_end(args);
+    putchar('\n');
+}
+
+static char *location_text(Loc loc) {
+    return loc.source ? str_format("%s:%d:%d", loc.source->path, loc.line, loc.col) : str_format("-");
+}
+
+static char *counterexample_text(char **names, char **values, int count) {
+    char *text = NULL;
+    for (int i = 0; i < count; i++) {
+        if (!values[i]) continue;
+        char *item = str_format("%s = %s", names[i], values[i]);
+        text = text ? str_format("%s, %s", text, item) : item;
+    }
+    return text;
+}
+
 bool prove(Verifier *v, Term goal, Loc loc, const char *category, Expr *context, const char *format, ...) {
     if (v->spec) return true;
     if (v->assuming || (v->silent && diag_suppressed != v->suppressed_before)) {
         state_assume(v->st, goal);
         return true;
+    }
+    char message[512];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(message, sizeof message, format, args);
+    va_end(args);
+    if (explain_active(v)) {
+        explain_line(v, 0, "%s %s: %s", location_text(loc), category, message);
+        explain_line(v, 1, "goal: %s", term_text(goal));
+    }
+    if (obligation_active(v)) {
+        char *label = str_format("%s %s at %s", category, message, location_text(loc));
+        solver_dump(v->st->facts, v->st->nfacts, goal, label);
     }
     Vec leaves = {0};
     collect_leaves(context, &leaves);
@@ -80,24 +180,24 @@ bool prove(Verifier *v, Term goal, Loc loc, const char *category, Expr *context,
         names[count] = expr_text(leaves.items[i]);
         probes[count++] = spec_term(v, leaves.items[i]);
     }
-    bool ok = solver_prove(v->st->facts, v->st->nfacts, goal, probes, count, values);
+    const char *unknown = NULL;
+    SolverStatus status = solver_check(v->st->facts, v->st->nfacts, goal, probes, count, values, &unknown);
+    bool ok = status == SOLVER_UNSAT;
     if (ok) {
         if (!strcmp(category, "separation")) v->separation_proofs++;
         else v->refinement_proofs++;
+        if (explain_active(v)) explain_line(v, 1, "proved");
     } else {
-        char message[512];
-        va_list args;
-        va_start(args, format);
-        vsnprintf(message, sizeof message, format, args);
-        va_end(args);
-        diag_error(loc, category, "%s", message);
-        bool first = true;
-        for (int i = 0; i < count && !diag_muted; i++) {
-            if (!values[i]) continue;
-            fprintf(stderr, "%s%s = %s", first ? "      counterexample: " : ", ", names[i], values[i]);
-            first = false;
+        char *suffix = status == SOLVER_UNKNOWN ? str_format(" (solver returned unknown: %s)", unknown) : "";
+        diag_error(loc, category, "%s%s", message, suffix);
+        char *witness = counterexample_text(names, values, count);
+        if (status == SOLVER_UNKNOWN) {
+            if (explain_active(v)) explain_line(v, 1, "not proved: solver returned unknown (%s)", unknown);
+        } else {
+            if (witness && !diag_muted) fprintf(stderr, "      counterexample: %s\n", witness);
+            if (explain_active(v))
+                explain_line(v, 1, witness ? "not proved: counterexample: %s" : "not proved", witness);
         }
-        if (!first) fputc('\n', stderr);
     }
     state_assume(v->st, goal);
     return ok;

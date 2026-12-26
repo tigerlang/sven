@@ -259,7 +259,7 @@ static Term select_term(Merge *m, Term *terms) {
 
 static bool provably_null(Merge *m, int branch, const SVal *value) {
     State *st = m->states[branch];
-    return solver_prove(st->facts, st->nfacts, t_eq(value->term, term_int(0)), NULL, 0, NULL);
+    return solver_entails(st->facts, st->nfacts, t_eq(value->term, term_int(0)));
 }
 
 static SVal *merge_values(Merge *m, SVal **values, const char *name) {

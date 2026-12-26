@@ -3,7 +3,7 @@
 static Term guarded(const Chunk *chunk, Term goal) { return chunk->guard ? t_and(chunk->guard, goal) : goal; }
 
 static bool holds(Verifier *v, Term goal) {
-    return solver_prove(v->st->facts, v->st->nfacts, goal, NULL, 0, NULL);
+    return solver_entails(v->st->facts, v->st->nfacts, goal);
 }
 
 static int match_chunk(Verifier *v, Chunk **chunks, int count, const Func *pred, const StructDecl *sd, Term *args,

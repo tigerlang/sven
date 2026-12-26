@@ -161,6 +161,7 @@ static bool has_main(const Program *program) {
 }
 
 bool driver_check_package(Project *project, Package *package, bool own) {
+    verify_configure(false, NULL);
     Loader *loader = loader_new(project);
     if (own) loader->own = package;
     load_library(loader, package);
@@ -213,12 +214,13 @@ char *driver_build(BuildOptions options) {
     char digest[65];
     sha256_hex(&loader->hash, digest);
     char *previous = read_text(stamp);
-    if (!diag_errors && !options.emit_llvm && previous && !strcmp(previous, digest) &&
-        file_exists(application ? binary : object)) {
+    if (!diag_errors && !options.emit_llvm && !options.explain && !options.smt && previous &&
+        !strcmp(previous, digest) && file_exists(application ? binary : object)) {
         printf("%s is up to date\n", name);
         return application ? binary : NULL;
     }
     unlink(stamp);
+    verify_configure(options.explain, options.smt);
     Proofs proofs;
     if (!front_end(loader, &proofs)) stop_on_errors();
     if (application && !has_main(&loader->program)) fatal("'%s' has no 'main' function", project->manifest->entry);
@@ -231,11 +233,12 @@ char *driver_build(BuildOptions options) {
     return application ? binary : NULL;
 }
 
-void driver_verify(const char *file) {
+void driver_verify(const char *file, BuildOptions options) {
     Project *project = resolved_project(!file);
     Loader *loader = loader_new(project);
     if (file) load(loader, file, NULL, NULL, (Loc){0});
     else load_project(loader);
+    verify_configure(options.explain, options.smt);
     Proofs proofs;
     if (!front_end(loader, &proofs)) stop_on_errors();
     int functions = 0;
@@ -250,6 +253,7 @@ void driver_verify(const char *file) {
 void driver_compile(const char *file, const char *output, BuildOptions options) {
     Loader *loader = loader_new(resolved_project(false));
     load(loader, file, NULL, NULL, (Loc){0});
+    verify_configure(options.explain, options.smt);
     Proofs proofs;
     if (!front_end(loader, &proofs)) stop_on_errors();
     if (!has_main(&loader->program)) fatal("'%s' has no 'main' function", file);
